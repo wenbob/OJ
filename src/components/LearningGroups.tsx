@@ -10,7 +10,7 @@ export function LearningGroups({ basePath, period }: { basePath: string; period:
   const [level, setLevel] = useState(""),
     [stage, setStage] = useState(""),
     [kind, setKind] = useState("");
-  const [topic, setTopic] = useState(""),
+  const [topic, setTopic] = useState<string | null>(null),
     [chosen, select] = useState<number[]>([]);
   const [today] = useState(() => Date.now());
   const range = period === "all" ? "" : localDay(today - (period === "7d" ? 6 : 29) * 86400000);
@@ -18,21 +18,22 @@ export function LearningGroups({ basePath, period }: { basePath: string; period:
     expanded ? archiveUrl("groups", 0, { level, stage, kind, from: range }) : "",
   );
   const topics = [...new Set(data?.map((x) => x.topic))];
-  const selected = topics.includes(topic) ? topic : topics[0];
+  const selected = topic !== null && topics.includes(topic) ? topic : topics[0];
   const students = data?.filter((s) => s.topic === selected) ?? [];
   const ids = chosen.filter((id) => students.some((s) => s.id === id));
-  const q = new URLSearchParams({
-    view: "training",
-    topic: selected,
-    students: ids.join(","),
+  const group = {
+    window: period,
+    groupTopics: JSON.stringify([selected]),
+    issue: "ever",
     kind,
     stage,
     level,
     from: range,
-  });
+  };
+  const q = new URLSearchParams({ ...group, view: "training", students: ids.join(",") });
   function reset() {
     select([]);
-    setTopic("");
+    setTopic(null);
   }
   return (
     <section className="surface mt-5 min-w-0 p-4 sm:p-5">
@@ -125,15 +126,7 @@ export function LearningGroups({ basePath, period }: { basePath: string; period:
                           "/learning/" +
                           s.id +
                           "?" +
-                          new URLSearchParams({
-                            view: "archive",
-                            issue: "ever",
-                            topic: selected,
-                            level,
-                            stage,
-                            kind,
-                            from: range,
-                          })
+                          new URLSearchParams({ ...group, view: "archive" })
                         }
                       >
                         档案

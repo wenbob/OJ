@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { audienceSummary } from "@/lib/examAudience";
+import { examPaperRevision } from "@/lib/examPaperRevision";
 import {
   getExamAccessWhere,
   getStaffBasePath,
@@ -30,19 +31,25 @@ export async function StaffExamsPage({ role, searchParams }: { role: StaffRole }
     skip, take: pageSize,
     include: {
       audience: audienceSummary,
+      problems: {
+        where: { exam: { status: "draft" } },
+        select: { id: true, problemId: true, order: true, score: true },
+        orderBy: [{ order: "asc" }, { id: "asc" }],
+      },
       createdBy: { select: { role: true, username: true } },
       _count: { select: { problems: true, records: true, submissions: true, aiConversations: true, archiveAudits: true } },
       archiveAudits: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,
         select: { action: true, operatorUsername: true, operatorRole: true, createdAt: true } },
     },
   }), prisma.exam.count({ where })]);
-  const clientExams = exams.map((exam) => ({
+  const clientExams = await Promise.all(exams.map(async ({ problems, ...exam }) => ({
     ...exam,
+    paperRevision: exam.status === "draft" ? await examPaperRevision(problems) : null,
     createdAt: exam.createdAt.toISOString(),
     updatedAt: exam.updatedAt.toISOString(),
     archivedAt: exam.archivedAt?.toISOString() ?? null,
     archiveAudits: exam.archiveAudits.map((audit) => ({ ...audit, createdAt: audit.createdAt.toISOString() })),
-  }));
+  })));
 
   return (
     <>

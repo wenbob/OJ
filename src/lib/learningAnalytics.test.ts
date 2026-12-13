@@ -173,6 +173,29 @@ describe("learning recommendations", () => {
     ]);
   });
 
+  it("ranks the whole eligible pool by each student's send count, then oldest last send", () => {
+    const analytics = buildLearningAnalytics({
+      now: NOW,
+      problems,
+      submissions: [
+        submission(1, 1, "Wrong Answer"),
+        submission(2, 3, "Wrong Answer"),
+        submission(3, 5, "Accepted"),
+      ],
+    });
+    const assignmentHistory = new Map([
+      [1, { count: 1, lastSentAt: 30 }],
+      [3, { count: 2, lastSentAt: 10 }],
+      [4, { count: 1, lastSentAt: 20 }],
+    ]);
+    const result = buildLearningRecommendations({ analytics, assignmentHistory, limit: 3, problems });
+    expect(result.problems.map(({ id }) => id)).toEqual([2, 4, 1]);
+    const active = buildLearningRecommendations({
+      activeProblemIds: [2], analytics, assignmentHistory, problems,
+    });
+    expect(active.problems.map(({ id }) => id)).toEqual([4, 1, 3]);
+  });
+
   it("excludes problems already used by another active assignment", () => {
     const analytics = buildLearningAnalytics({
       now: NOW,

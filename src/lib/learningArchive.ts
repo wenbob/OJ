@@ -2,6 +2,7 @@ import { accessibleAttempt } from "@/lib/archiveAudience";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { inferProblemLevelSql, inferProblemTopics } from "./learningLabelRules";
+import { groupTopicValues, repeatThreshold } from "./archiveShared";
 import type {
   ArchiveList,
   ArchiveRow,
@@ -22,9 +23,7 @@ export class ArchiveError extends Error {}
 export function positiveId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
 }
-function repeatMinimum(q: URLSearchParams) {
-  return Math.max(2, Math.min(100, Math.floor(Number(q.get("min")) || 3)));
-}
+const groupLabels = sql`CASE WHEN json_array_length(topics)>0 THEN topics ELSE json_array(category) END`;
 function day(value: string | null) {
   if (!value) return "";
   if (
@@ -37,7 +36,7 @@ function day(value: string | null) {
 }
 // Only parameters are bound into these queries. Keep test-case text out of the
 // programming branch entirely: a programming case is not an attempted question.
-const timeMs = (field: Prisma.Sql) =>
+export const timeMs = (field: Prisma.Sql) =>
   sql`CASE WHEN typeof(${field})='integer' THEN ${field} ELSE ROUND((julianday(${field})-2440587.5)*86400000) END`;
 const publicText = (field: Prisma.Sql) => sql`json_extract(${field},'$.stem')||char(10)||
   (SELECT group_concat(json_extract(opt.value,'$.label')||'. '||json_extract(opt.value,'$.text'),char(10))
@@ -132,7 +131,9 @@ export function groupSql(studentId: number | null, q: URLSearchParams) {
     reason = q.get("reason");
   const search = q.get("q")?.trim().slice(0, 100),
     topic = q.get("topic")?.trim().slice(0, 60);
-  const threshold = repeatMinimum(q);
+  const threshold = repeatThreshold(q.get("min"));
+  const issues = [...new Set((q.get("alsoIssue") || "").split(",").filter(Boolean))];
+  const groups = groupTopicValues(q.get("groupTopics"));
   const scopedIssue: Record<string, Prisma.Sql> = {
     ever: sql`scopeErrors>0`,
     unsuccessful: sql`scopeErrors+scopeBlanks+scopeInvalid>0`,
@@ -156,7 +157,8 @@ export function groupSql(studentId: number | null, q: URLSearchParams) {
     retired: sql`archived=1`,
     live: sql`usable=1`,
   };
-  if ((issue && !Object.hasOwn(scopedIssue, issue)) || (state && !Object.hasOwn(states, state)))
+  if ((issue && !Object.hasOwn(scopedIssue, issue)) || (state && !Object.hasOwn(states, state)) ||
+      issues.some((k) => !Object.hasOwn(scopedIssue, k)) || (q.get("groupTopics") && !groups.length))
     throw new ArchiveError("筛选条件不合法");
   return sql`${eventSql(studentId)}, ranked AS (
     SELECT e.*,CASE WHEN ${scope} THEN 1 ELSE 0 END inScope,
@@ -200,6 +202,10 @@ export function groupSql(studentId: number | null, q: URLSearchParams) {
     SELECT * FROM enriched WHERE scopeCount>0
     ${kind ? sql`AND kind=${kind}` : nil} ${level ? sql`AND coalesce(level,0)=${Number(level) || 0}` : nil}
     ${reason ? sql`AND reason IS NOT NULL` : nil}
+    ${issues.length ? sql`AND (${Prisma.join(issues.map((key) => scopedIssue[key]), ") AND (")})` : nil}
+    ${groups.length ? sql`AND NOT EXISTS (
+      SELECT value FROM json_each(${JSON.stringify(groups)}) EXCEPT SELECT value FROM json_each(${groupLabels})
+    )` : nil}
     ${topic ? sql`AND (category=${topic} OR EXISTS (SELECT 1 FROM json_each(topics) t WHERE t.value=${topic}))` : nil}
     ${search ? sql`AND (instr(lower(title||category||topics||coalesce(stem,'')),lower(${search}))>0 OR pid=${Number(search.replace(/^#/, "")) || 0})` : nil}
   ), filtered AS (
@@ -309,14 +315,14 @@ export async function diagnose(studentId: number, q: URLSearchParams, db: Archiv
   if (!positiveId(studentId)) throw new ArchiveError("无效的学生");
   const rows = asNumbers<{ name: string; count: number; errors: number; days: number }[]>(
     await db.$queryRaw(sql`${groupSql(studentId, q)},
-    facts AS (SELECT *,CASE WHEN json_array_length(topics)>0 THEN topics ELSE json_array(category) END labels FROM filtered WHERE scopeErrors>0)
+    facts AS (SELECT *,${groupLabels} labels FROM filtered WHERE scopeErrors>0)
     SELECT t.value name,count(*) count,sum(scopeErrors) errors,sum(scopeDays>=2) days FROM facts JOIN json_each(facts.labels) t
     GROUP BY t.value ORDER BY days DESC,count DESC,errors DESC,t.value LIMIT 8`),
   );
   const cards: Diagnostic[] = rows.map((x) => ({
     key: "topic",
     value: x.name,
-    label: x.name,
+    label: x.name || "未分类",
     topic: x.name,
     count: x.count,
     description: `${x.count} 道题共错 ${x.errors} 次，其中 ${x.days} 道跨天出错`,
@@ -328,7 +334,7 @@ export async function diagnose(studentId: number, q: URLSearchParams, db: Archiv
   }));
   const [counts] = asNumbers<Record<string, number>[]>(
     await db.$queryRaw(sql`${groupSql(studentId, q)}
-    SELECT sum(scopeRelapse) relapse,sum(scopeDays>=2) across,sum(scopeErrors>=${repeatMinimum(q)}) repeat,
+    SELECT sum(scopeRelapse) relapse,sum(scopeDays>=2) across,sum(scopeErrors>=${repeatThreshold(q.get("min"))}) repeat,
     sum(compiles>0) compile,sum(wrong>0) wrong,sum(crashes>0) runtime,sum(timeouts>0) timeout,
     sum(scopeBlanks>0) blank,sum(scopeInvalid>0) invalid,sum(firstWrong AND firstInScope) first
     FROM filtered`),
@@ -336,7 +342,7 @@ export async function diagnose(studentId: number, q: URLSearchParams, db: Archiv
   const rules = [
     ["relapse", "通过后再错", "复测时换一道相似题，检查能否独立完成。"],
     ["across", "多天出错", "对照不同日期的提交，找出重复的步骤。"],
-    ["repeat", `至少 ${repeatMinimum(q)} 次做错`, "先拆分问题，复述思路后再写代码或答题。"],
+    ["repeat", `至少 ${repeatThreshold(q.get("min"))} 次做错`, "先拆分问题，复述思路后再写代码或答题。"],
     ["first", "首次做错", "区分第一次没理解和后来仍未掌握的题目。"],
     ["compile", "未通过编译", "先读第一条编译提示，检查类型、符号和声明。"],
     ["wrong", "答案错误", "对照实际作答检查题意和边界，单凭结果无法确定错因。"],
@@ -362,7 +368,7 @@ export async function diagnose(studentId: number, q: URLSearchParams, db: Archiv
 export async function commonGroups(q: URLSearchParams, db: ArchiveDb = prisma) {
   return asNumbers<{ topic: string; id: number; username: string; count: number }[]>(
     await db.$queryRaw(sql`${groupSql(null, q)},
-    groupedTopics AS (SELECT uid,CASE WHEN json_array_length(topics)>0 THEN topics ELSE json_array(category) END labels FROM filtered WHERE scopeErrors>0),
+    groupedTopics AS (SELECT uid,${groupLabels} labels FROM filtered WHERE scopeErrors>0),
     hits AS (SELECT t.value topic,uid,count(*) count FROM groupedTopics g JOIN json_each(g.labels) t GROUP BY t.value,uid),
     shared AS (SELECT topic FROM hits GROUP BY topic HAVING count(*)>=2 ORDER BY count(*) DESC,topic LIMIT 50)
     SELECT h.topic,u.id,u.username,h.count FROM hits h JOIN shared ON shared.topic=h.topic JOIN User u ON u.id=h.uid

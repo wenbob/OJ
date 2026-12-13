@@ -17,9 +17,11 @@ export async function requestData<T>(url: string, options?: RequestInit): Promis
   if (!response?.ok || !data) throw new Error(data?.error || "请求未完成，请检查网络后重试");
   return data;
 }
-export function useArchive<T>(url: string) {
+export function useArchive<T>(url: string, { keepWhileReloading = false } = {}) {
   const [retry, setRetry] = useState(0);
   const [state, setState] = useState<{ url: string; retry: number; data?: T; error?: string }>();
+  // Returning to the same URL after hiding a panel must not expose a previous selection.
+  if (state && state.url !== url) setState(undefined);
   useEffect(() => {
     if (!url) return;
     const ctrl = new AbortController();
@@ -46,7 +48,8 @@ export function useArchive<T>(url: string) {
       </button>
     </div>
   ) : null;
-  return { data: ready ? state.data : undefined, status, reload };
+  const reloading = keepWhileReloading && state?.url === url && state.retry !== retry;
+  return { data: ready || reloading ? state?.data : undefined, status, reload };
 }
 export function Pager({ page, pages, change }: { page: number; pages: number; change: (n: number) => void }) {
   if (pages <= 1) return null;

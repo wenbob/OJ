@@ -14,13 +14,14 @@ import {
 import type { compareCode } from "@/lib/learningTraining";
 import { UiBadge } from "./UiBadge";
 import { archiveUrl, Choice, levels, Pager, requestData, useArchive } from "./ArchiveTools";
-type Props = { studentId: number; row: ArchiveRow; basePath: string };
-export function AttemptTimeline({ studentId, row, basePath }: Props) {
+type Props = { studentId: number; row: ArchiveRow; basePath: string; onNoteSaved?: () => void };
+export function AttemptTimeline({ studentId, row, basePath, onNoteSaved }: Props) {
   const [page, setPage] = useState(1);
   const [left, setLeft] = useState(0),
     [right, setRight] = useState(0);
   const { data, status, reload } = useArchive<HistoryResult>(
     archiveUrl("history", studentId, { problemId: row.problemId, anchor: row.anchor, page }),
+    { keepWhileReloading: true },
   );
   const programming = row.kind === "programming";
   const staff = basePath !== "/student";
@@ -81,7 +82,10 @@ export function AttemptTimeline({ studentId, row, basePath }: Props) {
                   </p>
                 ))}
                 {!!attempt.submissionId && !["Accepted", "missing"].includes(attempt.status) && (
-                  <Observation {...{ attempt, studentId, staff, reload }} item={row.item} />
+                  <Observation {...{ attempt, studentId, staff }} item={row.item} reload={() => {
+                    reload();
+                    onNoteSaved?.();
+                  }} />
                 )}
               </li>
             ))}
@@ -133,21 +137,23 @@ function Observation({
         <p className="text-xs">
           {staff ? "教师与管理员可见，学生看不到这条备注。" : "反思对老师和管理员可见，请勿填写隐私信息。"}
         </p>
-        <Choice
-          label="错因"
-          options={Object.fromEntries(reasonOptions.map((v) => [v, v]))}
-          value={reason}
-          onChange={setReason}
-          all="请选择"
-        />
-        <textarea
-          aria-label="补充说明"
-          className="field"
-          maxLength={600}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="当时的思路、卡住的步骤或下次要检查的地方"
-        />
+        <fieldset disabled={saving} className="grid min-w-0 gap-2">
+          <Choice
+            label="错因"
+            options={Object.fromEntries(reasonOptions.map((v) => [v, v]))}
+            value={reason}
+            onChange={setReason}
+            all="请选择"
+          />
+          <textarea
+            aria-label="补充说明"
+            className="field"
+            maxLength={600}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="当时的思路、卡住的步骤或下次要检查的地方"
+          />
+        </fieldset>
         {error && <p role="alert">{error}</p>}
         <button className="btn btn-primary justify-self-start" disabled={!reason || saving} onClick={save}>
           保存错因

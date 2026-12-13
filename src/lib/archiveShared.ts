@@ -191,3 +191,29 @@ export function pickKey(row: Pick) {
 export function titleFor(row: { title: string; item: number }) {
   return row.title + (row.item ? " · 第 " + row.item + " 小题" : "");
 }
+
+// Keep exact group names, including an empty category and punctuation in a label.
+export function groupTopicValues(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const values: unknown = JSON.parse(raw);
+    return Array.isArray(values) && values.every((v) => typeof v === "string") ? [...new Set<string>(values)] : [];
+  } catch {
+    return [];
+  }
+}
+
+export function drillFilters(filters: ArchiveFilters, card: { key: string; value: string }): ArchiveFilters {
+  if (card.key === "topic") {
+    const groups = new Set(groupTopicValues(filters.groupTopics));
+    groups.add(card.value);
+    return { groupTopics: JSON.stringify([...groups]), withError: "1" };
+  }
+  const issues = new Set([...(filters.alsoIssue || "").split(","), filters.issue].filter(Boolean));
+  issues.delete(card.value);
+  return { issue: card.value, alsoIssue: [...issues].join(",") };
+}
+
+export function repeatThreshold(value?: string | null) {
+  return value && Number.isFinite(Number(value)) ? Math.max(2, Math.min(100, Math.floor(Number(value)))) : 3;
+}

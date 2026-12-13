@@ -6,13 +6,13 @@ const mocks = vi.hoisted(() => ({
     learningAssignment: { findMany: vi.fn() },
     problem: { findMany: vi.fn() },
     submission: { findMany: vi.fn() },
-    user: { findMany: vi.fn() },
+    user: { findFirst: vi.fn(), findMany: vi.fn() },
   },
 }));
 
 vi.mock("./prisma", () => ({ prisma: mocks.prisma }));
 
-import { getTeacherLearningDashboard } from "./teacherLearning";
+import { getTeacherLearningDashboard, getTeacherLearningStudentDetail } from "./teacherLearning";
 
 describe("teacher learning submission queries", () => {
   beforeEach(() => {
@@ -68,6 +68,40 @@ describe("teacher learning submission queries", () => {
       failedAfterLastAccepted: 1,
       latestStatus: "Wrong Answer",
     });
+  });
+
+  it("counts only the selected student's retained assignments outside the analytics window", async () => {
+    mocks.prisma.user.findFirst.mockResolvedValue({ id: 7, username: "student" });
+    mocks.prisma.problem.findMany.mockResolvedValue(
+      [12, 13, 14, 15, 16].map((id) => ({
+        archivedAt: null, category: "基础", difficulty: "入门", id,
+        problemType: "programming", title: "题目" + id,
+      })),
+    );
+    mocks.prisma.$queryRaw.mockResolvedValue([]);
+    mocks.prisma.submission.findMany.mockResolvedValue([{
+      createdAt: new Date(), id: 20, problemId: 12, status: "Wrong Answer",
+      submissionType: "practice", userId: 7,
+    }]);
+    const row = (problemId: number | null, day: number, completed = false) => ({
+      completedAt: completed ? new Date("2025-01-31") : null,
+      createdAt: new Date(Date.UTC(2025, 0, day)),
+      problemId,
+    });
+    mocks.prisma.learningAssignment.findMany.mockResolvedValue([
+      { status: "active", problems: [row(14, 5), row(13, 3, true)] },
+      { status: "archived", problems: [row(12, 4), row(15, 2), row(null, 2)] },
+      { status: "archived", problems: [row(12, 1, true), row(13, 1, true)] },
+    ]);
+
+    const detail = await getTeacherLearningStudentDetail(7, "7d");
+
+    expect(mocks.prisma.learningAssignment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { studentId: 7 } }),
+    );
+    expect(detail?.activeProblemIds).toEqual([14]);
+    expect(detail?.assignmentCounts).toEqual({ 12: 2, 13: 2, 14: 1, 15: 1 });
+    expect(detail?.recommendations.problems.map(({ id }) => id)).toEqual([16, 15, 13, 12]);
   });
 
   it("aggregates full history in SQLite instead of loading every submission", async () => {

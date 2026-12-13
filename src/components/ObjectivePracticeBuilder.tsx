@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { Eye, RotateCw, Send, X } from "lucide-react";
 import { SearchStudents } from "@/app/admin/exams/exam-audience-picker";
 import { FilterButton } from "@/components/FilterChip";
@@ -17,32 +16,25 @@ import {
 const endpoint = "/api/admin/learning/objective-practice";
 type Props = {
   studentId: number;
+  username: string;
   items: PracticeSource[];
-  initialStudents?: PracticeStudent[];
-  onCreated?: () => void;
-  basePath?: string;
+  extra: PracticeStudent[];
+  toggle: (student: PracticeStudent) => void;
+  pending: boolean;
+  setPending: (pending: boolean) => void;
+  onPublished: (message: string) => void;
 };
 type PreviewState = { input: string; requestId: string; preview: PracticePreview };
 type History = { page: number; totalPages: number; tasks: (PracticeInfo & PracticeProgress & { closed: boolean; paused: boolean })[] };
 
-export function ObjectivePracticeBuilder(props: Props) {
-  const roster = [props.studentId, ...(props.initialStudents ?? []).map(student => student.id)];
-  return <PracticeEditor key={roster.join("-")} {...props} />;
-}
-
-function PracticeEditor({ studentId, items, initialStudents = [], onCreated, basePath }: Props) {
+export function ObjectivePracticeBuilder({ studentId, username, items, extra, toggle, pending, setPending, onPublished }: Props) {
   const [mode, setMode] = useState<PracticeMode>("review");
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
   const [dueAt, setDueAt] = useState("");
-  const [extra, setExtra] = useState<PracticeStudent[]>(() =>
-    Array.from(new Map(initialStudents.filter(s => s.id !== studentId).map(s => [s.id, s])).values())
-  );
   const [expanded, setExpanded] = useState(false);
   const [saved, setSaved] = useState<PreviewState | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [published, setPublished] = useState("");
+  const [notice, setNotice] = useState<{ input: string; error: string } | null>(null);
   const draft: PracticeDraft = {
     studentId, studentIds: [studentId, ...extra.map(s => s.id)], title: title.trim() || practiceLabels[mode],
     note, mode, dueAt: dueAt ? dueAt + "+08:00" : null,
@@ -51,18 +43,14 @@ function PracticeEditor({ studentId, items, initialStudents = [], onCreated, bas
     })),
   };
   const input = JSON.stringify(draft);
+  if (saved && saved.input !== input) setSaved(null);
+  if (notice && notice.input !== input) setNotice(null);
   const current = saved?.input === input ? saved : null;
-
-  function toggle(student: PracticeStudent) {
-    setExtra(previous => previous.some(s => s.id === student.id)
-      ? previous.filter(s => s.id !== student.id) : [...previous, student]);
-  }
 
   async function send() {
     if (pending) return;
     setPending(true);
-    setError("");
-    setPublished("");
+    setNotice(null);
     try {
       const response = await fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -73,20 +61,17 @@ function PracticeEditor({ studentId, items, initialStudents = [], onCreated, bas
       const result = await response.json();
       if (!response.ok) {
         if (response.status === 409) setSaved(null);
-        setError(result.error || "操作未完成，请重试");
+        setNotice({ input, error: result.error || "操作未完成，请重试" });
         return;
       }
       if (!current && result.preview) {
         setSaved({ input, preview: result.preview, requestId: crypto.randomUUID() });
       } else if (current && result.id) {
         setSaved(null);
-        setPublished(`已向 ${draft.studentIds.length} 名学生下发《${draft.title}》，共 ${current.preview.items.length} 道小题。`);
-        setExtra([]);
-        setExpanded(false);
-        onCreated?.();
+        onPublished(`已向 ${draft.studentIds.length} 名学生下发《${draft.title}》，共 ${current.preview.items.length} 道小题。`);
       } else throw new Error();
     } catch {
-      setError("未收到服务器确认，请保持选题不变后重试。");
+      setNotice({ input, error: "未收到服务器确认，请保持选题不变后重试。" });
     } finally {
       setPending(false);
     }
@@ -118,7 +103,7 @@ function PracticeEditor({ studentId, items, initialStudents = [], onCreated, bas
             placeholder="例如，先独立作答，再检查每个条件的取值范围。" />
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <UiBadge tone="info">当前学生</UiBadge>
+          <b className="break-all">接收人（{draft.studentIds.length}） · {username}</b>
           {extra.map(s => (
             <button className="arena-badge" type="button" key={s.id} onClick={() => toggle(s)} aria-label={`移除 ${s.username}`}>
               {s.username}<X size={14} />
@@ -127,6 +112,7 @@ function PracticeEditor({ studentId, items, initialStudents = [], onCreated, bas
           <button className="text-sm font-bold text-steel underline underline-offset-4" type="button" aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}>{expanded ? "收起学生名单" : "添加其他学生"}</button>
         </div>
+        <p className="text-xs leading-5 text-ink-600">本页共用接收名单。在任一处调整后，所有任务和考试都需重新预览。</p>
         {expanded && <SearchStudents selected={extra} toggle={toggle} excludeId={studentId} />}
       </fieldset>
       {current && (
@@ -135,21 +121,14 @@ function PracticeEditor({ studentId, items, initialStudents = [], onCreated, bas
           <p className="break-all text-sm font-semibold">接收人（{current.preview.students.length}） {current.preview.students.map(s => s.username).join("、")}</p>
           <p className="text-xs font-bold text-ink-600">
             共 {current.preview.items.length} 题 · {current.preview.totalScore} 分
-            {current.preview.duplicateCount > 0 && ` · 已去除 ${current.preview.duplicateCount} 道重复题`}
+            {current.preview.duplicateCount > 0 && ` · 原选 ${items.length} 道，已去除 ${current.preview.duplicateCount} 道内容相同的小题`}
           </p>
           <div className="max-h-96 min-w-0 divide-y divide-ink-950/10 overflow-y-auto border-y border-ink-950/10">
             {current.preview.items.map((item, i) => <PreviewItem item={item} index={i} key={i} />)}
           </div>
         </div>
       )}
-      {error && <p className="form-error text-sm text-rose-700" role="alert">{error}</p>}
-      {published && <p className="text-sm font-semibold text-emerald-700" role="status">
-        {published}
-        {(basePath === "/teacher" || basePath === "/admin") && (
-          <Link className="ml-2 inline-block text-steel underline underline-offset-4"
-            href={`${basePath}/learning/${studentId}?view=tracking`}>查看任务进度</Link>
-        )}
-      </p>}
+      {notice?.error && <p className="form-error text-sm text-rose-700" role="alert">{notice.error}</p>}
       <button type="button" onClick={send} disabled={!items.length || items.length > 100 || pending} className="btn btn-primary">
         {current ? <Send size={15} /> : <Eye size={15} />}
         {pending ? "处理中…" : current ? `确认下发给 ${current.preview.students.length} 名学生` : "预览客观题任务"}

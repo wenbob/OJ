@@ -56,7 +56,11 @@ describe("staff exam collection access", () => {
         include: {
           _count: { select: { problems: true, records: true } },
           audience: {
-            select: { restricted: true, revision: true, _count: { select: { members: true } } },
+            select: {
+              restricted: true,
+              revision: true,
+              _count: { select: { members: { where: { student: { role: "student" } } } } },
+            },
           },
           createdBy: { select: { id: true, role: true, username: true } },
         },

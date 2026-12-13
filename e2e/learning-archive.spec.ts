@@ -71,7 +71,12 @@ test("复发后已改正的题能查到、对照、标注、复测，教师备�
   await page.getByRole("button", { name: /选择本组/ }).click();
   await page.getByRole("link", { name: "为 2 人组题" }).click();
   await expect(page.getByText(title, { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /返回学情看板/ })).toHaveAttribute("href", "/teacher/learning?window=all");
   await page.goto(`/teacher/learning/${id}?view=archive`);
+  const search = page.getByRole("searchbox", { name: "搜索做题档案" });
+  await search.fill("未提交的搜索词");
+  await page.getByRole("button", { name: "清空筛选" }).click();
+  await expect(search).toHaveValue("");
   await page.getByLabel("错误经历").selectOption("relapse");
   await page.getByLabel("当前状态").selectOption("fixed");
   await expect(page.getByText("最近已纠正")).toBeVisible();
@@ -90,6 +95,16 @@ test("复发后已改正的题能查到、对照、标注、复测，教师备�
       .toBe(true);
   }
   if (process.env.OJ_ARCHIVE_CAPTURE) await page.screenshot({ path: "tmp/qa-archive.png", fullPage: true });
+  await page.getByText("日期、错因与重复次数", { exact: true }).click();
+  const reason = page.getByLabel(/教师确认的错因/);
+  await reason.selectOption("循环边界");
+  await page.getByRole("button", { name: "查看作答轨迹" }).click();
+  await page.getByText("标注错因").click();
+  await page.getByRole("combobox", { name: "错因", exact: true }).selectOption("审题");
+  await page.getByRole("button", { name: "保存错因" }).click();
+  await expect(page.getByText("没有匹配的作答")).toBeVisible();
+  await expect(page.getByLabel("选择 " + title)).toHaveCount(0);
+  await reason.selectOption("");
   await page.getByLabel("选择 " + title).check();
   await page.getByText("个性化训练", { exact: true }).click();
   await expect(page.getByText(/手选题库/)).toBeVisible();

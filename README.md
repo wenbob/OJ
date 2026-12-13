@@ -20,9 +20,12 @@
 
 | 上线版本 | 教学场景 | 操作入口 |
 | --- | --- | --- |
+| `v2026.12.14` | 同一批错题分几次发，优先覆盖还没发过的题。组卷前核对整组实考题数和总分 | 个性化训练 → 只加入未发过的题 / 预览考试范围 |
 | `v2026.12.13` | 找回学生以前做错、后来改对的题，按阶段安排复习并跟进效果 | 学情看板 → 学生详情 → 做题档案 → 个性化训练 |
 
 **找错题时**，用「题目级别」限定题目，用「做题时的阶段」限定学生当时的学习阶段。两个条件可以组合。原有的「学情概览」仍以编程提交为主，跨题型的历史记录请到「做题档案」查询。
+
+**发题时**，调整「建议数量」后，点击「加入建议题目」并核对右侧题单。例如，选了 10 道判断小题，分布在 6 组原题中。正式考试会纳入这 6 组的所有小题，预览会列出实考题数和额外纳入的题数。只想考选中的小题，请使用「小测」。
 
 [查看各版改动、迁移和测试结果](CHANGELOG.md) · [查看选题、下发与跟踪示例](docs/learning-archive-2026-12-13.md)
 
@@ -230,7 +233,7 @@ AI_CUSTOM_API_KEY=
 | 考试计分与离开保护 | [`examScoring.ts`](src/lib/examScoring.ts)、[`ExamExitGuard.tsx`](src/components/ExamExitGuard.tsx) |
 | 学情与专项练习 | [`learningAnalytics.ts`](src/lib/learningAnalytics.ts)、[`learningAssignments.ts`](src/lib/learningAssignments.ts) |
 | 档案、选题与跟踪 | [做题档案](src/lib/learningArchive.ts)、[个性化训练](src/lib/learningTraining.ts)、[效果跟踪](src/lib/learningTracking.ts) |
-| 客观题任务与定向考试 | [复习单与小测](src/lib/objectivePractice.ts)、[考试草稿](src/app/api/admin/learning/exam-drafts/route.ts) |
+| 客观题任务与定向考试 | [复习单与小测](src/lib/objectivePractice.ts)、[考试草稿](src/app/api/admin/learning/exam-drafts/route.ts)、[考试预览](src/lib/learningExamPreview.ts) |
 | 问题反馈与私有截图 | [`feedback.ts`](src/lib/feedback.ts)、[`feedbackUpload.ts`](src/lib/feedbackUpload.ts)、[反馈功能说明](docs/feedback.md) |
 | 数据库与迁移 | [`schema.prisma`](prisma/schema.prisma)、[`migrations/`](prisma/migrations/)、[`init.sql`](prisma/init.sql) |
 | 浏览器测试与运维 | [`e2e/`](e2e/)、[`scripts/`](scripts/)、[`deploy/`](deploy/) |

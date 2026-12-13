@@ -19,8 +19,9 @@ vi.mock("@/lib/prisma", async () => {
 });
 
 import { createSessionToken, type CurrentUser } from "@/lib/auth";
+import { judgeObjectiveSubmission, parseObjectiveItems } from "@/lib/objectiveProblem";
 import { prisma } from "@/lib/prisma";
-import { POST as create } from "@/app/api/admin/exams/route";
+import { GET as staffList, POST as create } from "@/app/api/admin/exams/route";
 import { GET as staffDetail, PUT as update } from "@/app/api/admin/exams/[id]/route";
 import { GET as candidates } from "@/app/api/admin/exams/candidates/route";
 import { POST as publish } from "@/app/api/admin/exams/[id]/publish/route";
@@ -113,6 +114,128 @@ async function visibleIds(user: CurrentUser) {
 }
 
 describe("directed exams with real SQLite and session checks", () => {
+  it("previews ten selected items from six ordered groups, then drafts the twelve actual exam items", async () => {
+    const { id, createdAt, updatedAt, ...template } = await prisma.problem.findUniqueOrThrow({ where: { id: objective } });
+    const problemIds = [id];
+    for (let i = 1; i < 6; i++) {
+      const row = await prisma.problem.create({ data: { ...template, title: "卷" + i, createdAt, updatedAt } });
+      problemIds.unshift(row.id);
+    }
+    const selectedItems = [
+      ...problemIds.map(problemId => ({ problemId, caseIndex: 1, submissionId: 0, position: 0, practiceId: null })),
+      ...problemIds.slice(0, 4).map(problemId => ({ problemId, caseIndex: 2 })),
+    ];
+    const data = {
+      ...base, examType: "objective", problemIds, studentIds: [second.id, student.id], selectedItems,
+    };
+    const count = await prisma.exam.count();
+    const response = await makeDraft(request(teacher, "POST", { ...data, action: "preview" }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const { preview } = await response.json();
+    expect(preview).toEqual({
+      revision: expect.stringMatching(/^[a-f0-9]{64}$/),
+      totalItems: 12, totalScore: 60,
+      students: [second, student].map(({ id, username }) => ({ id, username })),
+      problems: problemIds.map(problemId => ({ problemId, title: expect.any(String), itemCount: 2, score: 10 })),
+    });
+    expect(await prisma.exam.count()).toBe(count);
+    const createInput = { ...data, action: "create", revision: preview.revision };
+    const reordered = [...selectedItems.slice(0, 6), ...selectedItems.slice(6).reverse()];
+    for (const edit of [
+      { selectedItems: reordered }, { selectedItems: selectedItems.slice(0, 6) },
+      { studentIds: [student.id, second.id] }, { durationMin: 15 }, { title: "新考卷" },
+    ]) {
+      expect((await makeDraft(request(teacher, "POST", { ...createInput, ...edit }))).status).toBe(409);
+    }
+    expect((await makeDraft(request(other, "POST", createInput))).status).toBe(409);
+    expect(await prisma.exam.count()).toBe(count);
+    const result = await makeDraft(request(teacher, "POST", createInput));
+    expect(result.status).toBe(201);
+    const exam = await prisma.exam.findUniqueOrThrow({
+      where: { id: (await result.json()).id }, include: { problems: { orderBy: { order: "asc" } } },
+    });
+    expect(exam.status).toBe("draft");
+    expect(exam.problems.map(p => p.problemId)).toEqual(problemIds);
+    expect(exam.problems.map(p => p.score)).toEqual(Array(6).fill(10));
+  });
+
+  it("checks the source student, original wording and current content of every group before drafting", async () => {
+    const problem = await prisma.problem.findUniqueOrThrow({ where: { id: objective } });
+    const items = parseObjectiveItems(problem.objectiveItems);
+    const result = judgeObjectiveSubmission({ items, answerText: "B\nA" });
+    const submission = await prisma.submission.create({ data: {
+      userId: student.id, language: "Objective", problemId: objective, code: "B\nA", status: result.status,
+      totalCount: result.totalCount, passedCount: result.passedCount, caseResults: { create: result.caseResults },
+    } });
+    const ref = { problemId: objective, caseIndex: 1, submissionId: submission.id };
+    const input = {
+      ...base, action: "preview", studentIds: [student.id], problemIds: [objective], examType: "objective", selectedItems: [ref],
+    };
+    const count = await prisma.exam.count();
+    for (const selectedItems of [[], [ref, ref], [{ ...ref, caseIndex: 0 }], [{ ...ref, caseIndex: 3 }], [{ ...ref, problemId: programming }]]) {
+      expect((await makeDraft(request(teacher, "POST", { ...input, selectedItems }))).status).toBe(400);
+    }
+    expect((await makeDraft(request(teacher, "POST", { ...input, action: undefined }))).status).toBe(400);
+    expect((await makeDraft(request(teacher, "POST", { ...input, studentIds: [second.id] }))).status).toBe(409);
+    const { preview } = await (await makeDraft(request(teacher, "POST", input))).json();
+    const draft = { ...input, action: "create", revision: preview.revision };
+    // An unselected sibling's answer is still part of a whole-group exam.
+    items[1].answer = "B";
+    await prisma.problem.update({ where: { id: objective }, data: {
+      objectiveItems: JSON.stringify(items), updatedAt: problem.updatedAt,
+    } });
+    expect((await makeDraft(request(teacher, "POST", draft))).status).toBe(409);
+    items[0].stem = "改动后的判断";
+    await prisma.problem.update({ where: { id: objective }, data: { objectiveItems: JSON.stringify(items) } });
+    expect((await makeDraft(request(teacher, "POST", input))).status).toBe(409);
+    expect(await prisma.exam.count()).toBe(count);
+  });
+
+  it("previews programming scope without test data and rejects a removed recipient or retired problem", async () => {
+    const input = { ...base, action: "preview", studentIds: [student.id], problemIds: [programming] };
+    const response = await makeDraft(request(admin, "POST", input));
+    expect(response.status).toBe(200);
+    const { preview } = await response.json();
+    expect(preview.problems).toEqual([{ problemId: programming, title: "练习", itemCount: 1, score: 100 }]);
+    expect(JSON.stringify(preview)).not.toMatch(/hidden|result|passwordHash|objectiveItems/);
+    const draft = { ...input, action: "create", revision: preview.revision };
+    await prisma.user.update({ where: { id: student.id }, data: { role: "teacher" } });
+    expect((await makeDraft(request(admin, "POST", draft))).status).toBe(409);
+    await prisma.user.update({ where: { id: student.id }, data: { role: "student" } });
+    await prisma.problem.update({ where: { id: programming }, data: { archivedAt: new Date() } });
+    expect((await makeDraft(request(admin, "POST", draft))).status).toBe(409);
+  });
+
+  it("keeps the whole-group limit separate from practice item count and checks old practice positions", async () => {
+    const row = await prisma.problem.findUniqueOrThrow({ where: { id: objective } });
+    const original = parseObjectiveItems(row.objectiveItems)[0];
+    const items = Array.from({ length: 101 }, (_, i) => ({ ...original, stem: "判断 " + i }));
+    await prisma.problem.update({ where: { id: objective }, data: { objectiveItems: JSON.stringify(items) } });
+    const practice = await prisma.objectivePractice.create({
+      data: {
+        title: "复习历史", mode: "review", createdByName: teacher.username, createdById: teacher.id,
+        itemCount: 1, totalScore: original.score, requestId: "practice-" + objective, requestHash: "fixture",
+        recipients: { create: { studentId: student.id, attemptCount: 1 } },
+        items: { create: {
+          problemId: objective, position: 1, itemNumber: 101, problemTitle: row.title, fingerprint: "fixture",
+          snapshotObjectiveItem: JSON.stringify(items[100]),
+        } },
+      },
+    });
+    const selectedItems = items.map((_, i) => ({
+      problemId: objective, caseIndex: i + 1, ...(i === 100 ? { practiceId: practice.id, position: 1 } : {}),
+    }));
+    const input = { ...base, action: "preview", studentIds: [student.id], problemIds: [objective], examType: "objective", selectedItems };
+    const { preview } = await (await makeDraft(request(teacher, "POST", input))).json();
+    expect(preview.totalItems).toBe(101);
+    selectedItems[100].position = 2;
+    const invalid = await makeDraft(request(teacher, "POST", input));
+    expect(invalid.status).toBe(409);
+    expect((await invalid.json()).error).toContain("第 101 项");
+    expect((await makeDraft(request(teacher, "POST", { ...input, title: "A".repeat(65536) }))).status).toBe(413);
+  });
+
   it("keeps the roster private, honors ownership, and enforces membership everywhere", async () => {
     const id = await createDraft({ studentIds: [student.id, second.id] });
     const ctx = examContext(id);
@@ -166,6 +289,38 @@ describe("directed exams with real SQLite and session checks", () => {
     expect(score.status).toBe(200);
     expect((await submitExam(request(student), ctx)).status).toBe(200);
     expect(await prisma.examRecord.findFirst({ where: { examId: id } })).toMatchObject({ totalScore: 3 });
+  });
+
+  it("counts only students and stops a stale list from publishing a changed roster or paper", async () => {
+    const id = await createDraft({ studentIds: [student.id, second.id] });
+    const ctx = examContext(id);
+    const post = (members: number, problems: number) => publish(request(
+      teacher, "POST", undefined,
+      `?audienceRevision=1&audienceCount=${members}&problemCount=${problems}`,
+    ), ctx);
+    await prisma.user.update({ where: { id: student.id }, data: { role: "teacher" } });
+    const listed = await (await staffList(request(teacher, "GET"))).json();
+    expect(listed.exams[0].audience._count.members).toBe(1);
+    const edited = await (await staffDetail(request(teacher, "GET"), ctx)).json();
+    expect(edited.exam.audience.members).toHaveLength(1);
+    await prisma.user.delete({ where: { id: student.id } });
+    expect((await post(2, 1)).status).toBe(409);
+    expect((await post(1, 2)).status).toBe(409);
+    expect((await prisma.exam.findUniqueOrThrow({ where: { id } })).status).toBe("draft");
+    expect((await post(1, 1)).status).toBe(200);
+  });
+
+  it("checks the displayed problem count without blocking an intentional roster update at publication", async () => {
+    const id = await createDraft();
+    const ctx = examContext(id);
+    const post = (problemCount: number) => update(request(teacher, "PUT", {
+      ...base, status: "published", problemCount,
+      audience: { mode: "selected", studentIds: [student.id, second.id], revision: 1 },
+    }), ctx);
+    expect((await post(2)).status).toBe(409);
+    expect(await prisma.examAudienceMember.count({ where: { examId: id } })).toBe(1);
+    expect((await post(1)).status).toBe(200);
+    expect(await prisma.examAudienceMember.count({ where: { examId: id } })).toBe(2);
   });
 
   it("never opens an empty restricted audience after account deletion or a role change", async () => {

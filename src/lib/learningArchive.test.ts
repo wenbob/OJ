@@ -3,7 +3,9 @@ import { NextRequest } from "next/server";
 import { createSessionToken } from "./auth";
 import { judgeObjectiveSubmission, type ObjectiveItem } from "./objectiveProblem";
 import { compareCode, trainingChoices } from "./learningTraining";
+import { previewOrPublishPractice } from "./objectivePractice";
 import { readArchive, historyFor, diagnose, commonGroups } from "./learningArchive";
+import { drillFilters, groupTopicValues, repeatThreshold } from "./archiveShared";
 import { GET, POST } from "@/app/api/learning-archive/route";
 import { prisma } from "./prisma";
 
@@ -189,6 +191,48 @@ it("separates first failures, recurrence, corrections, repeated days and Beijing
   expect((await diagnose(1, q())).some((x) => x.value === "across")).toBe(true);
   expect((await commonGroups(q())).map((x) => x.id).sort()).toEqual([1, 3]);
 });
+it("keeps earlier error filters when drilling down from an analysis card, including training originals", async () => {
+  const filters = { issue: "relapse", kind: "programming" };
+  const card = (await diagnose(1, new URLSearchParams(filters))).find((c) => c.value === "wrong")!;
+  expect(card.count).toBe(1);
+  const drill = { ...filters, ...drillFilters(filters, card) };
+  expect(drill).toMatchObject({ issue: "wrong", alsoIssue: "relapse" });
+  expect((await readArchive(1, new URLSearchParams(drill))).total).toBe(card.count);
+  expect((await list("kind=programming&issue=wrong")).total).toBeGreaterThan(card.count);
+  const choices = await trainingChoices(1, new URLSearchParams({ ...drill, ratio: "100" }));
+  expect(choices.suggested.map((p) => p.problemId)).toEqual([1]);
+  expect((await list("issue=wrong&alsoIssue=repeat,across")).rows.map((r) => r.problemId)).toEqual([2]);
+  await expect(list("alsoIssue=unsupported")).rejects.toThrow("筛选条件不合法");
+  expect(["", "1", "10", "25.6", "101"].map(repeatThreshold)).toEqual([3, 2, 10, 25, 100]);
+});
+
+it("drills into exactly the same tagged / untagged questions as diagnosis and shared groups", async () => {
+  const topics = ["条件,判断", "边界"];
+  await prisma.$executeRaw`INSERT INTO ProblemLearningLabel(problemId,itemNumber,topics,updatedAt) VALUES(1,0,${JSON.stringify(topics)},0)`;
+  try {
+    const cards = await diagnose(1, q());
+    const category = cards.find((c) => c.value === "循环枚举")!;
+    expect(category.count).toBe(4);
+    const fromCategory = drillFilters({}, category);
+    expect((await readArchive(1, new URLSearchParams(fromCategory))).total).toBe(category.count);
+    const tag = cards.find((c) => c.value === topics[0])!;
+    const group = (await commonGroups(q())).find((g) => g.topic === tag.value && g.id === 1)!;
+    expect(group.count).toBe(tag.count);
+    const first = drillFilters({}, tag);
+    const pair = drillFilters(first, { key: "topic", value: topics[1] });
+    expect(groupTopicValues(pair.groupTopics)).toEqual(topics);
+    expect((await readArchive(1, new URLSearchParams(pair))).total).toBe(group.count);
+    const disjoint = drillFilters(first, category);
+    expect((await readArchive(1, new URLSearchParams(disjoint))).total).toBe(0);
+    const uncategorized = drillFilters({}, { key: "topic", value: "" });
+    expect(groupTopicValues(uncategorized.groupTopics)).toEqual([""]);
+    expect((await readArchive(1, new URLSearchParams(uncategorized))).total).toBe(0);
+    await expect(list("groupTopics=invalid")).rejects.toThrow("筛选条件不合法");
+  } finally {
+    await prisma.$executeRaw`DELETE FROM ProblemLearningLabel WHERE problemId=1 AND itemNumber=0`;
+  }
+});
+
 it("limits comparisons to one student, one programming question, never exposes hidden cases", async () => {
   const data = await compareCode(1, 1, 2, 3);
   expect(data.hints.length).toBeGreaterThan(0);
@@ -274,4 +318,97 @@ it("blocks access during exams and excludes invalid historical audience links ac
   await prisma.examRecord.create({ data: { examId: exam.id, userId: 1, status: "in_progress" } });
   expect((await api(1, "action=archive")).status).toBe(403);
   expect((await api(1, "", { submissionId: 4, item: 0, reason: "审题", note: "test" })).status).toBe(403);
+});
+
+it("rotates programming homework by actual deliveries before truncating, keeping manual pages stable", async () => {
+  const studentId = 3;
+  const testIds = Array.from({ length: 17 }, (_, i) => 201 + i);
+  for (const id of testIds) {
+    await prisma.problem.create({ data: {
+      id, title: "编程轮换" + id, category: "数组下标", difficulty: "入门", description: "",
+      inputDescription: "", outputDescription: "", sampleInput: "", sampleOutput: "",
+      testCases: { create: { input: "in", output: "out" } },
+    } });
+    await prisma.submission.create({ data: {
+      problemId: id, userId: studentId, language: "C++", code: "local", status: "Wrong Answer",
+    } });
+  }
+  const choices = (page = 1) => trainingChoices(studentId, q("ratio=100&search=编程轮换&size=6&page=" + page));
+  const manual = await choices();
+  const seen = new Map(testIds.map(id => [id, 0]));
+  for (let index = 0; index < 6; index++) {
+    const data = await choices(index % 2 + 1);
+    expect(data.suggested).toEqual((await choices()).suggested);
+    expect(data.unsent).toBe([6, 6, 5, 0, 0, 0][index]);
+    expect(data.suggested).toHaveLength(6);
+    const sentAt = new Date(1750000000000 + index * 1000);
+    const selected = data.suggested.map(p => p.problemId);
+    if (index === 2) expect(selected.at(-1)).toBe(testIds[0]);
+    await prisma.learningAssignment.create({ data: {
+      title: "已完成作业", studentId, createdById: 2, status: "archived", archivedAt: sentAt,
+      problems: { create: selected.map(problemId => ({
+        problemId, problemTitle: "原题", problemCategory: "数组下标", problemDifficulty: "入门",
+        completedAt: sentAt, createdAt: sentAt,
+      })) },
+    } });
+    for (const id of selected) seen.set(id, seen.get(id)! + 1);
+    expect(Math.max(...seen.values()) - Math.min(...seen.values())).toBeLessThanOrEqual(1);
+  }
+  expect((await choices()).rows.map(p => p.problemId)).toEqual(manual.rows.map(p => p.problemId));
+  expect((await choices(2)).rows).toHaveLength(5);
+  expect((await trainingChoices(1, q("ratio=0&search=编程轮换&size=6"))).unsent).toBe(6);
+});
+
+it("rotates objective mistakes across papers, quiz/review and recipients without counting previews or replays", async () => {
+  const teacher = { id: 2, role: "teacher", username: "user-2" } as const;
+  const paper = Array.from({ length: 13 }, (_, i) => ({ ...items[i % 2], stem: "x".repeat(301) + i }));
+  const make = async (id: number, values: ObjectiveItem[]) => {
+    await prisma.problem.create({ data: {
+      id, title: "客观轮换" + id, category: "混合", difficulty: "入门", description: "",
+      inputDescription: "", outputDescription: "", sampleInput: "", sampleOutput: "",
+      problemType: "objective", objectiveItems: JSON.stringify(values),
+    } });
+    const code = values.map(() => "B").join("\n");
+    const result = judgeObjectiveSubmission({ items: values, answerText: code });
+    await prisma.submission.create({ data: {
+      userId: 3, problemId: id, code, language: "Objective", status: result.status, passedCount: 0,
+      totalCount: values.length, caseResults: { create: result.caseResults },
+    } });
+  };
+  await make(300, paper);
+  await make(301, paper.slice(0, 6).map(x => ({ ...x, score: 5 })));
+  const choices = (id = 3, search = "客观轮换", ratio = 100) =>
+    trainingChoices(id, new URLSearchParams({ type: "objective", size: "6", search, ratio: String(ratio) }));
+  const expected = [6, 6, 1, 0, 0];
+  const counts = paper.map(() => 0);
+  for (const [round, unsent] of expected.entries()) {
+    const data = await choices();
+    expect(data.total).toBe(19);
+    expect(data.unsent).toBe(unsent);
+    expect(data.suggested).toHaveLength(6);
+    expect(data.suggested.every(x => x.problemId === 300)).toBe(true);
+    const input = {
+      studentId: 3, studentIds: round ? [3] : [3, 1], title: "轮换", mode: round % 2 ? "quiz" : "review",
+      items: data.suggested, action: "preview",
+    };
+    const { preview } = await previewOrPublishPractice(teacher, input);
+    expect(preview?.duplicateCount).toBe(0);
+    expect((await choices()).suggested).toEqual(data.suggested);
+    const send = { ...input, action: "publish", revision: preview!.revision, requestId: "rotation-coverage-" + round };
+    const saved = await previewOrPublishPractice(teacher, send);
+    expect(await previewOrPublishPractice(teacher, send)).toEqual(saved);
+    for (const { caseIndex } of data.suggested) counts[caseIndex - 1]++;
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+    if (!round) {
+      expect((await choices(3, "客观轮换301")).unsent).toBe(0);
+      expect((await choices(1, "客观轮换301", 0)).unsent).toBe(0);
+      expect((await choices(1, "客观轮换300", 0)).unsent).toBe(6);
+    }
+  }
+  expect((await choices(1, "客观轮换301", 0)).suggested.every(x => x.reason.includes("已发 1 次"))).toBe(true);
+  await prisma.problem.update({ where: { id: 301 }, data: {
+    objectiveItems: JSON.stringify([{ ...paper[0], stem: "同一位置的全新题干" }]),
+  } });
+  expect((await choices(3, "客观轮换301", 0)).unsent).toBe(1);
+  expect((await choices(3, "客观轮换301")).suggested).toHaveLength(0);
 });

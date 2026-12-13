@@ -4,7 +4,7 @@ import { FilterButton as CategoryButton } from "@/components/FilterChip";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import type { ProblemType } from "@/lib/objectiveProblem";
 import { ExamFormClient } from "./exam-form-client";
@@ -64,6 +64,11 @@ export function ExamEditClient({
   const [selectedProblemIds, setSelectedProblemIds] = useState<number[]>([]);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
+  const [savingExam, setSavingExam] = useState(false);
+  const [formExamType, setFormExamType] = useState(exam.examType);
+  const [searching, setSearching] = useState(false);
+  const searchRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => searchRequest.current?.abort(), []);
   const [orderValue, setOrderValue] = useState(
     String((problems.at(-1)?.order ?? 0) + 1),
   );
@@ -75,6 +80,9 @@ export function ExamEditClient({
   const selectableResults = results.filter(
     (problem) => !existingProblemIds.has(problem.id),
   );
+  const visibleSelectedIds = selectedProblemIds.filter((id) =>
+    selectableResults.some((problem) => problem.id === id),
+  );
   const allSelectableSelected =
     selectableResults.length > 0 &&
     selectableResults.every((problem) => selectedProblemIds.includes(problem.id));
@@ -83,6 +91,9 @@ export function ExamEditClient({
     action: () => Promise<void>,
     networkError: string,
   ) {
+    if (pending || savingExam) return;
+    searchRequest.current?.abort();
+    setSearching(false);
     setPending(true);
     setMessage("");
     try {
@@ -94,30 +105,47 @@ export function ExamEditClient({
     }
   }
 
+  function resetSearch() {
+    searchRequest.current?.abort();
+    setSearching(false);
+    setSelectedProblemIds([]);
+    setResults([]);
+    setMessage("");
+  }
+
   async function search(
     nextKeyword = keyword,
     nextCategory = selectedCategory,
   ) {
-    setSelectedProblemIds([]);
+    resetSearch();
+    const controller = new AbortController();
+    searchRequest.current = controller;
+    setSearching(true);
     const query = new URLSearchParams();
     if (nextKeyword.trim()) query.set("keyword", nextKeyword.trim());
     if (nextCategory) query.set("category", nextCategory);
     query.set("problemType", exam.examType);
-    await runPendingAction(async () => {
+    try {
       const response = await fetch(
         `/api/admin/problems/search?${query.toString()}`,
+        { signal: controller.signal, cache: "no-store" },
       );
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json();
+      if (controller.signal.aborted) return;
 
-      if (!response.ok) {
+      if (!response.ok || !Array.isArray(data.problems)) {
         setMessage(data.error ?? "搜索失败");
         return;
       }
-      setResults(data.problems ?? []);
+      setResults(data.problems);
       if (Array.isArray(data.categories)) {
         setCategoryOptions(data.categories);
       }
-    }, "网络异常，搜索失败，请检查连接后重试");
+    } catch {
+      if (!controller.signal.aborted) setMessage("网络异常，搜索失败，请检查连接后重试");
+    } finally {
+      if (!controller.signal.aborted) setSearching(false);
+    }
   }
 
   function readAddValues() {
@@ -178,9 +206,7 @@ export function ExamEditClient({
     const values = readAddValues();
     if (!values) return;
 
-    const problemIds = selectedProblemIds.filter(
-      (problemId) => !existingProblemIds.has(problemId),
-    );
+    const problemIds = visibleSelectedIds;
     if (problemIds.length === 0) {
       setMessage("请先选择要添加的题目");
       return;
@@ -211,7 +237,7 @@ export function ExamEditClient({
       );
       setSelectedProblemIds([]);
       setOrderValue(String(values.order + addedProblems.length));
-      setMessage(`已添加 ${addedProblems.length} 道题到考试`);
+      setMessage(`已添加 ${addedProblems.length} ${exam.examType === "objective" ? "组客观题" : "道题"}到考试`);
       router.refresh();
     }, "网络异常，批量添加失败，请检查连接后重试");
   }
@@ -309,6 +335,14 @@ export function ExamEditClient({
     <div className="grid gap-6">
       <ExamFormClient
         basePath={basePath}
+        onExamTypeChange={(type) => {
+          resetSearch();
+          setSelectedCategory("");
+          setFormExamType(type);
+        }}
+        editingQuestions={pending}
+        paper={problems}
+        onSavingChange={setSavingExam}
         initialRoster={exam.roster}
         initialValue={{
           id: exam.id,
@@ -323,10 +357,22 @@ export function ExamEditClient({
         mode="edit"
       />
 
-      <section className="surface p-5">
+      {formExamType !== exam.examType && (
+        <p className="surface p-5 text-sm font-semibold text-steel" role="status">
+          已更改考试类型，请先保存考试，再重新进入编辑页选择对应题型。
+        </p>
+      )}
+      <fieldset
+        aria-label="考试题目"
+        className="surface min-w-0 p-5"
+        disabled={pending || savingExam || formExamType !== exam.examType}
+        hidden={formExamType !== exam.examType}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-black">考试题目</h2>
+            <h2 className="text-xl font-black">
+              考试题目{exam.examType === "objective" ? ` · ${problems.length} 组` : ""}
+            </h2>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <ProblemTypeBadge type={exam.examType} />
               <p className="text-sm font-semibold text-ink-600">
@@ -334,7 +380,7 @@ export function ExamEditClient({
               </p>
             </div>
           </div>
-          {allowMarkdownImport ? (
+          {allowMarkdownImport && !pending && !savingExam && exam.status === "draft" ? (
             <Link
               className="btn btn-primary"
               href={`/admin/exams/${exam.id}/import`}
@@ -379,7 +425,10 @@ export function ExamEditClient({
             搜索题目名称
             <input
               className="field"
-              onChange={(event) => setKeyword(event.target.value)}
+              onChange={(event) => {
+                resetSearch();
+                setKeyword(event.target.value);
+              }}
               placeholder="例如：A+B"
               value={keyword}
             />
@@ -406,11 +455,11 @@ export function ExamEditClient({
           ) : null}
           <button
             className="btn btn-secondary self-end justify-center"
-            disabled={pending}
+            disabled={pending || searching}
             onClick={() => search()}
             type="button"
           >
-            搜索
+            {searching ? "搜索中…" : "搜索"}
           </button>
         </div>
 
@@ -427,12 +476,12 @@ export function ExamEditClient({
                   {allSelectableSelected ? "取消全选当前结果" : "全选当前结果"}
                 </button>
                 <span className="text-sm font-bold text-ink-600">
-                  已选择 {selectedProblemIds.length} 道题
+                  已选择 {visibleSelectedIds.length} {exam.examType === "objective" ? "组客观题" : "道题"}
                 </span>
               </div>
               <button
                 className="btn btn-primary px-3 py-2 text-sm"
-                disabled={pending || selectedProblemIds.length === 0}
+                disabled={pending || !visibleSelectedIds.length}
                 onClick={addSelectedProblems}
                 type="button"
               >
@@ -567,7 +616,7 @@ export function ExamEditClient({
             </tbody>
           </table>
         </div>
-      </section>
+      </fieldset>
     </div>
   );
 }

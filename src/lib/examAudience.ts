@@ -26,7 +26,7 @@ export const audienceSummary = {
   select: {
     restricted: true,
     revision: true,
-    _count: { select: { members: true } },
+    _count: { select: { members: { where: { student: { role: "student" } } } } },
   },
 } satisfies Prisma.Exam$audienceArgs;
 

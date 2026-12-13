@@ -14,6 +14,7 @@ import {
   validateObjectiveItems,
 } from "@/lib/objectiveProblem";
 import { snapshotExamProblems } from "@/lib/examSnapshot";
+import { examPaperRevision } from "@/lib/examPaperRevision";
 import { prisma } from "@/lib/prisma";
 import { deleteUnusedDraftExam, ExamLifecycleError, settleEndedExamRecords } from "@/lib/examLifecycle";
 import {
@@ -196,11 +197,20 @@ export async function PUT(request: NextRequest, context: RouteContext) {
       }
 
       if (current.status === "draft" && payload.status === "published") {
+        if (body && typeof body === "object" && "problemCount" in body &&
+            body.problemCount !== examProblems.length) {
+          throw new ExamLifecycleError(409, "考试题目数量已变化，请刷新后确认题单再发布");
+        }
+        if (body && typeof body === "object" && "paperRevision" in body &&
+            body.paperRevision !== await examPaperRevision(examProblems)) {
+          throw new ExamLifecycleError(409, "题单与保存内容不一致，请先保存各题的顺序和分值，或刷新后核对题目");
+        }
         if (!payload.durationMin || payload.durationMin <= 0) {
           throw new ExamLifecycleError(400, "考试时长必须大于 0 分钟");
         }
         if (examProblems.length === 0) {
-          throw new ExamLifecycleError(400, "考试至少需要添加 1 道题后才能发布");
+          throw new ExamLifecycleError(400, payload.examType === "objective"
+            ? "考试至少需要添加 1 组客观题后才能发布" : "考试至少需要添加 1 道题后才能发布");
         }
         const archivedProblem = examProblems.find(
           (item) => item.problem.archivedAt !== null,

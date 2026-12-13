@@ -157,7 +157,7 @@ export async function StaffExamRecordsPage({
             </p>
             <PageHeading kind="exam" className="mt-2">{exam.title}：考试记录</PageHeading>
             <p className="mt-2 text-sm font-semibold text-ink-600">
-              当前 {totalRecords} 条记录，考试题目 {exam._count.problems} 道。
+              当前 {totalRecords} 条记录，考试题目 {exam._count.problems} {exam.examType === "objective" ? "组" : "道"}。
             </p>
             {exam.archivedAt ? <p className="mt-2 text-sm font-bold text-steel">已归档 · {formatDate(exam.archivedAt)}，成绩和提交记录继续保留。</p> : null}
           </div>

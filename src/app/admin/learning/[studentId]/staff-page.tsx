@@ -173,7 +173,9 @@ export async function StaffStudentLearningPage({
             <div>
               <p className="arena-kicker">Practice Picks</p>
               <h2 className="mt-1 text-xl font-black">推荐练习题</h2>
-              <p className="mt-1 text-xs font-bold text-ink-600">优先选择待攻克题，再补充同类未尝试题。</p>
+              <p className="mt-1 text-xs font-bold text-ink-600">
+                在薄弱分类中，优先推荐该生没收到或收到次数较少的题。次数相同时，先选上次下发更早的题。统计包含该生所有保留的专项，包括已归档任务。
+              </p>
             </div>
           </div>
           {detail.recommendations.problems.length ? (
@@ -183,7 +185,9 @@ export async function StaffStudentLearningPage({
                   <span className="data-number grid h-8 w-8 flex-none place-items-center bg-ink-950 text-sm font-black text-linen">{index + 1}</span>
                   <span className="min-w-0 flex-1">
                     <b className="block truncate text-sm text-ink-950">{problem.title}</b>
-                    <span className="mt-1 block text-[11px] font-bold text-ink-600">{problem.category} · {problem.reason === "pending" ? "待攻克错题" : "从未尝试"}</span>
+                    <span className="mt-1 block text-[11px] font-bold text-ink-600">
+                      {problem.category} · {problem.reason === "pending" ? "待攻克错题" : "从未尝试"} · 专项已发 {detail.assignmentCounts[problem.id] ?? 0} 次
+                    </span>
                   </span>
                 </li>
               ))}
@@ -200,6 +204,7 @@ export async function StaffStudentLearningPage({
       <div className="mt-6">
         <AssignmentBuilder
           activeProblemIds={detail.activeProblemIds}
+          assignmentCounts={detail.assignmentCounts}
           categories={categories}
           initialProblems={detail.recommendations.problems}
           studentId={studentId}

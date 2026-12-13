@@ -27,7 +27,7 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function parseSource(value: unknown): PracticeSource {
+export function parseSource(value: unknown): PracticeSource {
   const { submissionId, caseIndex, problemId, practiceId, position } = record(value);
   if (!validId(caseIndex) || (problemId !== undefined && !validId(problemId))) throw new PracticeError("无效的题目来源");
   if (submissionId === 0 && validId(problemId)) {
@@ -92,13 +92,12 @@ function matchesHistoricalCase(item: ObjectiveItem, row: SourceRow) {
   return original && fingerprint(original) === fingerprint(item) && original.answer === item.answer;
 }
 
-export async function resolvePracticeDraft(tx: Prisma.TransactionClient, draft: PracticeDraft, operatorId: number) {
-  if (draft.dueAt && Date.parse(draft.dueAt) <= Date.now()) throw new PracticeError("截止时间需晚于当前时间");
-  const students = await tx.user.findMany({
-    where: { id: { in: draft.studentIds }, role: "student" },
-    select: { id: true, username: true }, orderBy: { id: "asc" },
-  });
-  if (students.length !== draft.studentIds.length) throw new PracticeError("所选学生不存在或身份已变化", 409);
+// 小测与定向考试共用来源检查。调用方按每批最多 100 项读取，整组考试不按小测规则去重。
+export async function resolveObjectiveSources(
+  tx: Prisma.TransactionClient,
+  draft: Pick<PracticeDraft, "studentId" | "items">,
+  offset = 0,
+) {
   const history = draft.items.filter(item => item.submissionId > 0);
   const prior = draft.items.filter(item => item.practiceId);
   const cases = history.length ? await tx.$queryRaw<SourceRow[]>(Prisma.sql`
@@ -121,7 +120,7 @@ export async function resolvePracticeDraft(tx: Prisma.TransactionClient, draft: 
     const source = matching[0];
     const problemId = source ? Number(source.problemId) : ref.problemId;
     if (!problemId || (ref.problemId && problemId !== ref.problemId) || (ref.submissionId && matching.length !== 1)) {
-      throw new PracticeError(`第 ${index + 1} 项来源不可用，请核对学生和小题号`, 409);
+      throw new PracticeError(`第 ${offset + index + 1} 项来源不可用，请核对学生和小题号`, 409);
     }
     return { ref, source, problemId };
   });
@@ -133,32 +132,41 @@ export async function resolvePracticeDraft(tx: Prisma.TransactionClient, draft: 
       THEN json_extract(p.objectiveItems, '$['||(s.item-1)||']') END AS currentItem
     FROM selected s JOIN Problem p ON p.id=s.pid WHERE p.archivedAt IS NULL AND p.problemType='objective'`);
   const byIndex = new Map(problems.map(p => [Number(p.idx), p]));
-  const unique = new Map<string, Selection>();
-  for (const [index, { problemId, ref, source }] of sources.entries()) {
+  return sources.map(({ problemId, ref, source }, index): Selection => {
     const problem = byIndex.get(index);
     const item = problem?.currentItem && parseObjectiveItems("[" + problem.currentItem + "]")[0];
     if (!problem || !item || validateObjectiveItems([item]).length ||
         item.options.some(o => !o.text.trim()) || !Number.isSafeInteger(item.score) ||
         (source && !matchesHistoricalCase(item, source))) {
-      throw new PracticeError(`第 ${index + 1} 项已下架、配置无效或历史版本与当前题面不符，请重新选题`, 409);
+      throw new PracticeError(`第 ${offset + index + 1} 项已下架、配置无效或历史版本与当前题面不符，请重新选题`, 409);
     }
     if (ref.practiceId) {
       const earlier = old.find(row => Number(row.practiceId) === ref.practiceId && Number(row.position) === ref.position);
       const previous = earlier && parseObjectiveItems("[" + earlier.snapshotObjectiveItem + "]")[0];
       if (!earlier || !previous || Number(earlier.problemId) !== problemId || Number(earlier.itemNumber) !== ref.caseIndex ||
           fingerprint(previous) !== fingerprint(item) || previous.answer !== item.answer) {
-        throw new PracticeError(`第 ${index + 1} 项复习记录与当前题目不符，请重新选题`, 409);
+        throw new PracticeError(`第 ${offset + index + 1} 项复习记录与当前题目不符，请重新选题`, 409);
       }
     }
-    const key = fingerprint(item);
-    const previous = unique.get(key);
-    if (previous && previous.item.answer !== item.answer) throw new PracticeError("存在题面相同但答案冲突的小题，请先核实", 409);
-    if (!previous) {
-      unique.set(key, {
-        problemId, problemTitle: problem.title, itemNumber: ref.caseIndex, fingerprint: key,
-        sourceSubmissionId: ref.submissionId || null, item,
-      });
-    }
+    return {
+      problemId, problemTitle: problem.title, itemNumber: ref.caseIndex, fingerprint: fingerprint(item),
+      sourceSubmissionId: ref.submissionId || null, item,
+    };
+  });
+}
+
+export async function resolvePracticeDraft(tx: Prisma.TransactionClient, draft: PracticeDraft, operatorId: number) {
+  if (draft.dueAt && Date.parse(draft.dueAt) <= Date.now()) throw new PracticeError("截止时间需晚于当前时间");
+  const students = await tx.user.findMany({
+    where: { id: { in: draft.studentIds }, role: "student" },
+    select: { id: true, username: true }, orderBy: { id: "asc" },
+  });
+  if (students.length !== draft.studentIds.length) throw new PracticeError("所选学生不存在或身份已变化", 409);
+  const unique = new Map<string, Selection>();
+  for (const row of await resolveObjectiveSources(tx, draft)) {
+    const previous = unique.get(row.fingerprint);
+    if (previous && previous.item.answer !== row.item.answer) throw new PracticeError("存在题面相同但答案冲突的小题，请先核实", 409);
+    if (!previous) unique.set(row.fingerprint, row);
   }
   const rows = [...unique.values()];
   const serialized = JSON.stringify({ operatorId, draft, students, rows });

@@ -1,7 +1,7 @@
 import { accessibleAttempt } from "@/lib/archiveAudience";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { ArchiveError, asNumbers, groupSql, pageNumber, positiveId, type ArchiveDb } from "./learningArchive";
+import { ArchiveError, asNumbers, groupSql, pageNumber, positiveId, timeMs, type ArchiveDb } from "./learningArchive";
 import { inferProblemLevelSql, inferProblemTopics } from "./learningLabelRules";
 import { pickKey, trainingGoals, type Pick as TaskPick } from "./archiveShared";
 
@@ -40,11 +40,36 @@ type Candidate = Omit<TaskPick, "reason" | "topics"> & {
   matchedErrors: number;
   inFilter: number;
   manualRank: number;
+  representative: number;
+  sentCount: number;
   total: number;
   selected: number;
   related: number;
   overlap: string | null;
 };
+// Same identity as objectivePracticeSource.fingerprint. Compare the full prompt
+// and ordered options in SQLite, independent of paper, item number and score.
+const objectiveKey = (item: Prisma.Sql) => sql`json_array(
+  json_extract(${item},'$.kind'),json_extract(${item},'$.stem'),
+  (SELECT json_group_array(json_array(
+    coalesce(nullif(upper(trim(json_extract(opt.value,'$.label'))),''),char(65+opt.key)),
+    json_extract(opt.value,'$.text'))) FROM json_each(${item},'$.options') opt))`;
+
+function homeworkHistory(studentId: number, programming: boolean) {
+  // Only delivered tasks have rows here. Repeated attempts and previews don't
+  // change counts. Keep all dates, even if the teacher filters a single stage.
+  if (programming) return sql`
+    SELECT ap.problemId deliveryKey,count(*) sentCount,max(${timeMs(sql`ap.createdAt`)}) lastSent
+    FROM LearningAssignment a JOIN LearningAssignmentProblem ap ON ap.assignmentId=a.id
+    WHERE a.studentId=${studentId} AND ap.problemId IS NOT NULL GROUP BY ap.problemId`;
+  return sql`
+    SELECT ${objectiveKey(sql`pi.snapshotObjectiveItem`)} deliveryKey,
+      count(*) sentCount,max(${timeMs(sql`op.createdAt`)}) lastSent
+    FROM ObjectivePracticeRecipient r JOIN ObjectivePractice op ON op.id=r.practiceId
+      JOIN ObjectivePracticeItem pi ON pi.practiceId=r.practiceId
+    WHERE r.studentId=${studentId} GROUP BY deliveryKey`;
+}
+
 export async function trainingChoices(studentId: number, q: URLSearchParams, db: ArchiveDb = prisma) {
   if (!positiveId(studentId)) throw new ArchiveError("无效的学生");
   const page = pageNumber(q),
@@ -101,8 +126,10 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
   // Rank fresh, previously attempted and in-scope original questions independently.
   // A lesson in another stage can prevent a question from being fresh, but it
   // cannot qualify as an original mistake for the selected stage.
-  const bank = sql`${groupSql(studentId, criteria)}, bank AS (
+  const programming = kind === "programming";
+  const bank = sql`${groupSql(studentId, criteria)}, sent AS (${homeworkHistory(studentId, programming)}), bank AS (
     SELECT p.id problemId,p.title,p.category,p.difficulty,coalesce(i.key+1,0) caseIndex,
+      ${programming ? sql`p.id` : objectiveKey(sql`i.value`)} deliveryKey,
       CASE WHEN p.problemType='programming' THEN 'programming' ELSE json_extract(i.value,'$.kind') END kind,
       substr(coalesce(json_extract(i.value,'$.stem'),p.description,''),1,300) stem,
       coalesce(l.level,w.level,${inferProblemLevelSql()}) level,
@@ -116,14 +143,16 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
           AND NOT EXISTS(SELECT 1 FROM LearningAssignmentProblem ap JOIN LearningAssignment z ON z.id=ap.assignmentId
             WHERE ap.problemId=p.id AND ap.completedAt IS NULL AND z.studentId=${studentId} AND z.status='active')))
   ), candidates AS (
-    SELECT b.*,coalesce(f.sid,0) submissionId,f.practiceId,f.position,coalesce(f.errors,0) errors,f.lastTime,
+    SELECT b.*,coalesce(h.sentCount,0) sentCount,h.lastSent,
+      coalesce(f.sid,0) submissionId,f.practiceId,f.position,coalesce(f.errors,0) errors,f.lastTime,
       z.anchor IS NOT NULL inFilter,coalesce(z.scopeErrors,0) matchedErrors,
       EXISTS(SELECT 1 FROM json_each(${JSON.stringify(retest)}) r WHERE r.value=b.problemId) selected,
       (SELECT json_extract(t.value,'$[0]') FROM json_each(${matchTerms(directions)}) t
         WHERE EXISTS(SELECT 1 FROM json_each(b.labels) v WHERE v.value=json_extract(t.value,'$[0]'))
           OR (json_array_length(b.labels)=0 AND instr(b.category||b.title||b.stem,json_extract(t.value,'$[1]'))>0) LIMIT 1) overlap,
       coalesce(f.passed,0) passed,coalesce(f.relapse,0) relapse,coalesce(f.attempts,0) attempts
-    FROM bank b LEFT JOIN enriched f ON f.pid=b.problemId AND f.item=b.caseIndex AND f.usable=1
+    FROM bank b LEFT JOIN sent h ON h.deliveryKey=b.deliveryKey
+      LEFT JOIN enriched f ON f.pid=b.problemId AND f.item=b.caseIndex AND f.usable=1
       LEFT JOIN filtered z ON z.anchor=f.anchor
     WHERE 1=1 ${kind === "objective" ? empty : sql`AND b.kind=${kind}`}
       ${level ? sql`AND coalesce(b.level,0)=${Number(level) || 0}` : empty}
@@ -147,12 +176,20 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
          WHEN 4 THEN CASE WHEN passed THEN min(90,(${now}-lastTime)/86400000) ELSE 0 END
          ELSE coalesce((level=${priority + 1})*22,0) END weight
     FROM relatedRows
-  ), ordered AS (
+  ), manual AS (
     SELECT *,row_number() OVER (ORDER BY weight DESC,problemId,caseIndex) manualRank,count(*) OVER () total,
-      row_number() OVER (PARTITION BY inFilter,matchedErrors>0,attempts=0,related ORDER BY weight DESC,problemId,caseIndex) groupRank
+      row_number() OVER (PARTITION BY deliveryKey
+        ORDER BY (matchedErrors>0) DESC,inFilter DESC,(attempts>0) DESC,weight DESC,problemId,caseIndex)=1 representative
     FROM scored
-  ) SELECT * FROM ordered WHERE selected OR groupRank<=${n} OR manualRank BETWEEN ${offset + 1} AND ${offset + 12}
-    ORDER BY manualRank`;
+  ), ordered AS (
+    SELECT *,row_number() OVER (PARTITION BY representative,inFilter,matchedErrors>0,attempts=0,related
+      ORDER BY sentCount,lastSent,manualRank) groupRank
+    FROM manual
+  ) SELECT problemId,title,category,difficulty,caseIndex,kind,stem,level,labels,submissionId,practiceId,position,
+      errors,lastTime,inFilter,matchedErrors,selected,overlap,passed,relapse,attempts,related,manualRank,total,
+      representative,sentCount
+    FROM ordered WHERE selected OR (representative AND groupRank<=${n}) OR manualRank BETWEEN ${offset + 1} AND ${offset + 12}
+    ORDER BY sentCount,lastSent,manualRank`;
   const raw = asNumbers<Candidate[]>(await db.$queryRaw(bank));
   const ranked = raw.map((row) => {
     const tags = JSON.parse(row.labels) as string[];
@@ -160,6 +197,7 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
     const { selected, overlap, related } = row;
     const old = row.matchedErrors > 0;
     const reason = [
+      row.sentCount ? "已发 " + row.sentCount + " 次" : "未发过",
       selected
         ? "跟踪复测"
         : old
@@ -202,41 +240,48 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
       fresh: !row.attempts,
       selected,
       pick,
+      representative: row.representative,
+      sentCount: row.sentCount,
       related,
       inFilter: row.inFilter,
       rank: row.manualRank,
     };
   });
   const suggested: TaskPick[] = [];
+  let unsent = 0;
   const add = (entries: typeof ranked, limit: number) => {
     for (const x of entries) {
       if (limit <= 0 || suggested.length >= n) break;
       if (!suggested.some((p) => pickKey(p) === pickKey(x.pick))) {
         suggested.push(x.pick);
+        if (!x.sentCount) unsent++;
         limit--;
       }
     }
   };
-  if (ratio > 0 && ratio < 100)
-    add(
-      ranked.filter((x) => x.selected),
-      n,
-    );
-  const candidates = ranked.filter(
-    (x) => x.inFilter || (x.fresh && (x.related || !!term || (!!level && !focus.length))),
-  );
-  add(
-    candidates.filter((x) => x.old),
-    Math.round((n * ratio) / 100),
-  );
-  if (ratio < 100)
-    add(
-      candidates.filter((x) => x.fresh),
-      n - suggested.length,
-    );
-  if (ratio > 0 && ratio < 100) add(candidates, n);
+  // Never spend a slot on a second delivery while a first delivery can
+  // fill it. Mixed ratios are targets within a round, 0% / 100% are strict.
+  const rounds = new Map<number, typeof ranked>();
+  for (const x of ranked) {
+    if (!x.representative || !(x.inFilter || (x.fresh && (x.related || term || (level && !focus.length))))) continue;
+    if ((ratio === 0 && !x.fresh) || (ratio === 100 && !x.old)) continue;
+    const round = rounds.get(x.sentCount) ?? [];
+    round.push(x);
+    rounds.set(x.sentCount, round);
+  }
+  let oldNeeded = Math.round((n * ratio) / 100);
+  for (const round of rounds.values()) {
+    const before = suggested.length;
+    add(round.filter((x) => x.old), oldNeeded);
+    oldNeeded -= suggested.length - before;
+    add(round.filter((x) => x.fresh), n - suggested.length);
+    add(round, n - suggested.length);
+    if (suggested.length >= n) break;
+  }
+  ranked.sort((a, b) => a.rank - b.rank);
   return {
     suggested,
+    unsent,
     rows: ranked.filter((x) => x.rank > offset && x.rank <= offset + 12).map((x) => x.pick),
     page,
     total: raw[0]?.total ?? 0,

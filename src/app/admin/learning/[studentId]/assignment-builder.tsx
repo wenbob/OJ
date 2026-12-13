@@ -2,7 +2,7 @@
 
 import { ArrowDown, ArrowUp, Send, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import {
   AssignmentProblemPicker,
   type AssignmentProblemOption,
@@ -10,38 +10,43 @@ import {
 
 export function AssignmentBuilder({
   activeProblemIds,
+  assignmentCounts,
   categories,
   initialProblems,
   studentId,
   suggestedTitle,
 }: {
   activeProblemIds: number[];
+  assignmentCounts: Record<number, number>;
   categories: string[];
   initialProblems: AssignmentProblemOption[];
   studentId: number;
   suggestedTitle: string;
 }) {
   const router = useRouter();
-  const [selected, setSelected] = useState(initialProblems);
+  const [manualSelection, setSelected] = useState<AssignmentProblemOption[] | null>(null);
+  const selected = manualSelection ?? initialProblems;
+  const activeIds = new Set(activeProblemIds);
+  const hasConflict = selected.some(({ id }) => activeIds.has(id));
   const [title, setTitle] = useState(suggestedTitle);
   const [note, setNote] = useState("");
   const [dueAt, setDueAt] = useState("");
-  const [pending, setPending] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [refreshing, startRefresh] = useTransition();
+  const pending = sending || refreshing;
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
   function move(index: number, direction: -1 | 1) {
     const nextIndex = index + direction;
     if (nextIndex < 0 || nextIndex >= selected.length) return;
-    setSelected((current) => {
-      const next = [...current];
-      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
-      return next;
-    });
+    const next = [...selected];
+    [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+    setSelected(next);
   }
 
   async function createAssignment() {
-    setPending(true);
+    setSending(true);
     setError("");
     setMessage("");
     try {
@@ -58,15 +63,15 @@ export function AssignmentBuilder({
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "专项练习下发失败");
-      setMessage("专项练习已下发，学生端会立即显示。题目集合已锁定。 ");
+      setMessage("专项练习已下发，学生端会立即显示。");
       setSelected([]);
       setNote("");
       setDueAt("");
-      router.refresh();
+      startRefresh(() => router.refresh());
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "专项练习下发失败");
     } finally {
-      setPending(false);
+      setSending(false);
     }
   }
 
@@ -79,7 +84,7 @@ export function AssignmentBuilder({
           系统只负责推荐；请教师确认、增删和排序后再下发。每份 1–10 题。
         </p>
       </div>
-      <div className="grid gap-5 p-5 xl:grid-cols-[1fr_0.8fr]">
+      <fieldset className="grid min-w-0 gap-5 p-5 xl:grid-cols-[1fr_0.8fr]" disabled={pending}>
         <div>
           <label className="block text-xs font-black text-ink-700">已选题目（{selected.length}/10）</label>
           <div className="mt-2 divide-y divide-ink-950/10 border border-ink-950/10">
@@ -88,14 +93,22 @@ export function AssignmentBuilder({
                 <span className="data-number w-7 text-center font-black text-steel">{index + 1}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-black text-ink-950">{problem.title}</span>
-                  <span className="block text-[11px] font-bold text-ink-600">{problem.category} · {problem.difficulty}</span>
+                  <span className="block text-[11px] font-bold text-ink-600">
+                    {problem.category} · {problem.difficulty} · 专项已发 {assignmentCounts[problem.id] ?? 0} 次
+                  </span>
+                  {activeIds.has(problem.id) ? <span className="text-xs font-bold text-rose-700">已在其他未完成专项中，请移除此题</span> : null}
                 </span>
                 <button aria-label="上移" className="p-1 text-ink-600" disabled={index === 0} onClick={() => move(index, -1)} type="button"><ArrowUp size={15} /></button>
                 <button aria-label="下移" className="p-1 text-ink-600" disabled={index === selected.length - 1} onClick={() => move(index, 1)} type="button"><ArrowDown size={15} /></button>
-                <button aria-label="移除" className="p-1 text-rose-700" onClick={() => setSelected((current) => current.filter((item) => item.id !== problem.id))} type="button"><Trash2 size={15} /></button>
+                <button aria-label="移除" className="p-1 text-rose-700" onClick={() => setSelected(selected.filter((item) => item.id !== problem.id))} type="button"><Trash2 size={15} /></button>
               </div>
             )) : (
-              <p className="p-5 text-center text-sm font-semibold text-ink-500">暂无已选题目，请从推荐或搜索结果中添加。</p>
+              <div className="p-5 text-center text-sm font-semibold text-ink-500">
+                暂无已选题目，可搜索添加。
+                {initialProblems.length > 0 ? (
+                  <button className="btn btn-secondary" onClick={() => setSelected(null)} type="button">载入最新推荐</button>
+                ) : null}
+              </div>
             )}
           </div>
 
@@ -103,9 +116,7 @@ export function AssignmentBuilder({
             <AssignmentProblemPicker
               activeProblemIds={activeProblemIds}
               categories={categories}
-              onAdd={(problem) =>
-                setSelected((current) => [...current, problem])
-              }
+              onAdd={(problem) => setSelected([...selected, problem])}
               selectedCount={selected.length}
               selectedProblemIds={selected.map((problem) => problem.id)}
             />
@@ -118,9 +129,9 @@ export function AssignmentBuilder({
           <label className="grid gap-1 text-xs font-black text-ink-700">截止时间（可选）<input className="field" onChange={(event) => setDueAt(event.target.value)} type="datetime-local" value={dueAt} /></label>
           {error ? <p className="border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-700" role="alert">{error}</p> : null}
           {message ? <p className="border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700">{message}</p> : null}
-          <button className="btn btn-primary w-full" disabled={pending || selected.length < 1 || selected.length > 10 || !title.trim()} onClick={createAssignment} type="button"><Send size={16} />{pending ? "正在下发" : "确认下发"}</button>
+          <button className="btn btn-primary w-full" disabled={pending || hasConflict || selected.length < 1 || selected.length > 10 || !title.trim()} onClick={createAssignment} type="button"><Send size={16} />{sending ? "正在下发" : refreshing ? "正在更新推荐" : "确认下发"}</button>
         </div>
-      </div>
+      </fieldset>
     </section>
   );
 }

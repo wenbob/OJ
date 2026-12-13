@@ -5,6 +5,7 @@ import {
   buildLearningAnalyticsFromFacts,
   buildLearningRecommendations,
   getLearningWindowStartedAt,
+  type LearningAssignmentFrequency,
   type LearningProblemInput,
   type LearningAnalyticsFactsInput,
   type LearningProblemFactInput,
@@ -405,7 +406,7 @@ export async function getTeacherLearningStudentDetail(
   window: LearningWindow,
 ) {
   const now = new Date();
-  const [student, problems, learningData, assignments, activeRows] = await Promise.all([
+  const [student, problems, learningData, assignments] = await Promise.all([
     prisma.user.findFirst({
       where: { id: studentId, role: "student" },
       select: { id: true, username: true },
@@ -423,14 +424,6 @@ export async function getTeacherLearningStudentDetail(
         problems: { orderBy: { order: "asc" } },
       },
       orderBy: { createdAt: "desc" },
-    }),
-    prisma.learningAssignmentProblem.findMany({
-      where: {
-        completedAt: null,
-        problemId: { not: null },
-        assignment: { studentId, status: "active" },
-      },
-      select: { problemId: true },
     }),
   ]);
   if (!student) return null;
@@ -450,17 +443,34 @@ export async function getTeacherLearningStudentDetail(
           window,
         });
   const activeProblems = problems.filter((problem) => problem.archivedAt === null);
-  const activeProblemIds = activeRows.flatMap(({ problemId }) =>
-    problemId === null ? [] : [problemId],
-  );
+  // 复用该生的专项历史。任务后续可增题，所以上次下发时间取题目加入任务的时间。
+  const assignmentHistory = new Map<number, LearningAssignmentFrequency>();
+  const activeProblemIds: number[] = [];
+  for (const assignment of assignments) {
+    for (const { problemId, completedAt, createdAt } of assignment.problems) {
+      if (problemId === null) continue;
+      if (assignment.status === "active" && completedAt === null) {
+        activeProblemIds.push(problemId);
+      }
+      const previous = assignmentHistory.get(problemId);
+      assignmentHistory.set(problemId, {
+        count: (previous?.count ?? 0) + 1,
+        lastSentAt: Math.max(previous?.lastSentAt ?? 0, createdAt.getTime()),
+      });
+    }
+  }
   const recommendations = buildLearningRecommendations({
     activeProblemIds,
     analytics,
+    assignmentHistory,
     problems: activeProblems,
   });
   return {
     activeProblemIds,
     analytics,
+    assignmentCounts: Object.fromEntries(
+      Array.from(assignmentHistory, ([id, history]) => [id, history.count] as const),
+    ),
     assignments: assignments.map((assignment) => ({
       ...assignment,
       progress: getAssignmentProgress(assignment.problems),

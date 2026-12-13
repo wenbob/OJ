@@ -90,6 +90,11 @@ export type RecommendationProblem = LearningProblemInput & {
   reason: "pending" | "unattempted";
 };
 
+export type LearningAssignmentFrequency = {
+  count: number;
+  lastSentAt: number;
+};
+
 export type LearningRecommendations = {
   problems: RecommendationProblem[];
   targetCategories: string[];
@@ -359,11 +364,13 @@ export function buildLearningAnalyticsFromFacts({
 export function buildLearningRecommendations({
   activeProblemIds = [],
   analytics,
+  assignmentHistory = new Map(),
   limit = 5,
   problems,
 }: {
   activeProblemIds?: number[];
   analytics: LearningAnalytics;
+  assignmentHistory?: ReadonlyMap<number, LearningAssignmentFrequency>;
   limit?: number;
   problems: LearningProblemInput[];
 }): LearningRecommendations {
@@ -417,22 +424,25 @@ export function buildLearningRecommendations({
     candidatesByCategory.set(category, [...pending, ...unattempted]);
   }
 
-  const selected: RecommendationProblem[] = [];
-  let madeProgress = true;
-  while (selected.length < normalizedLimit && madeProgress) {
-    madeProgress = false;
+  // 先保留原有分类轮转和待攻克题顺序，再对全部候选稳定排序，最后才截取题数。
+  const ranked: RecommendationProblem[] = [];
+  for (let index = 0; ; index += 1) {
+    const previousLength = ranked.length;
     for (const category of targetCategories) {
-      const candidates = candidatesByCategory.get(category) ?? [];
-      const candidate = candidates.shift();
-      if (!candidate) continue;
-      selected.push(candidate);
-      madeProgress = true;
-      if (selected.length >= normalizedLimit) break;
+      const candidate = candidatesByCategory.get(category)?.[index];
+      if (candidate) ranked.push(candidate);
     }
+    if (ranked.length === previousLength) break;
   }
+  ranked.sort((left, right) => {
+    const a = assignmentHistory.get(left.id);
+    const b = assignmentHistory.get(right.id);
+    return (a?.count ?? 0) - (b?.count ?? 0) ||
+      (a?.lastSentAt ?? 0) - (b?.lastSentAt ?? 0);
+  });
 
   return {
-    problems: selected,
+    problems: ranked.slice(0, normalizedLimit),
     targetCategories,
   };
 }

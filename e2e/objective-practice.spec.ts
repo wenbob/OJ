@@ -54,6 +54,109 @@ async function login(page: Page, suffix: string) {
   await expect(page).not.toHaveURL(/\/login/);
 }
 
+test("从 6 改为 10 道判断题，小测按小题、考试按整组，名单与确认同步", async ({ page }) => {
+  const url = `file:${path.resolve("prisma/e2e.db").replaceAll("\\", "/")}`;
+  expect(url).toMatch(/\/prisma\/e2e\.db$/);
+  const db = new PrismaClient({ datasources: { db: { url } } });
+  try {
+    const passwordHash = await hash(password, 10);
+    const [student, extra, teacher] = await Promise.all(["member", "extra", "teacher"].map(suffix =>
+      db.user.create({ data: { username: prefix + "sync-" + suffix, role: suffix === "teacher" ? "teacher" : "student", passwordHash } })));
+    for (let index = 1; index <= 6; index++) {
+      const paper = [1, 2].map(n => ({ ...items[1], stem: `同步判断卷${index} 第 ${n} 题：2 > 3 成立` }));
+      const problem = await db.problem.create({ data: {
+        title: "同步判断卷" + index, description: "选择判断", problemType: "objective", objectiveItems: JSON.stringify(paper),
+        inputDescription: "", outputDescription: "", sampleInput: "", sampleOutput: "", difficulty: "基础", category: "题量同步专项",
+      } });
+      const code = index <= 4 ? "A\nA" : "A\nB";
+      const result = judgeObjectiveSubmission({ items: paper, answerText: code });
+      await db.submission.create({ data: {
+        problemId: problem.id, userId: student.id, submissionType: "practice", code,
+        language: "Objective", status: result.status, passedCount: result.passedCount, totalCount: 2,
+        caseResults: { create: result.caseResults },
+      } });
+    }
+    await login(page, "sync-teacher");
+    await page.goto(`/teacher/learning/${student.id}?view=training&kind=judge`);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const size = page.getByLabel("建议数量");
+    await expect(size).toHaveValue("6");
+    await page.getByLabel("原错题占比").selectOption("100");
+    await button("加入建议题目 · 6 道").click();
+    await size.selectOption("10");
+    await button("加入建议题目 · 4 道").click();
+    await expect(page.getByText("已选 10 道小题，来自 6 组客观题")).toBeVisible();
+    await button("小测").click();
+    await button("预览客观题任务").click();
+    await expect(page.getByText("共 10 题 · 30 分")).toBeVisible();
+    await button("预览考试范围").click();
+    await expect(page.getByText("实考 12 道小题 · 共 36 分")).toBeVisible();
+    await expect(page.getByText("整组出题将额外包含 2 道未勾选的小题。")).toBeVisible();
+    await expect(page.getByText("已选第 1、2 小题 · 整组 2 题 · 6 分")).toHaveCount(4);
+    expect(await db.exam.count({ where: { createdById: teacher.id } })).toBe(0);
+    if (process.env.OJ_SYNC_CAPTURE) {
+      await page.locator("section").filter({ has: page.getByRole("heading", { name: "定向考试", exact: true }) })
+        .last().screenshot({ path: "tmp/qa-exam-sync.png" });
+    }
+    await button("移除 同步判断卷1 · 第 2 小题").click();
+    await expect(page.getByText("已选 9 道小题，来自 6 组客观题")).toBeVisible();
+    await expect(button("预览考试范围")).toBeVisible();
+    await expect(button("预览客观题任务")).toBeVisible();
+    await button("加入建议题目 · 1 道").click();
+    await button("预览考试范围").click();
+    await expect(button("确认生成定向考试草稿")).toBeVisible();
+    await button("添加其他学生").click();
+    await page.getByLabel("搜索学生用户名").fill(extra.username);
+    await page.getByRole("checkbox", { name: extra.username }).check();
+    await expect(button("移除接收人 " + extra.username)).toBeVisible();
+    await expect(button("预览考试范围")).toBeVisible();
+    await button("做题档案").click();
+    await page.getByRole("navigation", { name: "学习档案栏目" }).getByRole("button", { name: /个性化训练/ }).click();
+    await expect(size).toHaveValue("10");
+    await expect(button("移除接收人 " + extra.username)).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 740 });
+    await button("预览考试范围").click();
+    await expect(page.getByText("实考 12 道小题 · 共 36 分")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await button("确认生成定向考试草稿").click();
+    await expect(page).toHaveURL(/\/teacher\/exams\/\d+\/edit/);
+    const exam = await db.exam.findFirstOrThrow({ where: { createdById: teacher.id }, select: {
+      status: true, _count: { select: { problems: true } }, audience: { select: { members: { select: { studentId: true } } } },
+    } });
+    expect(exam.status).toBe("draft");
+    expect(exam._count.problems).toBe(6);
+    expect(exam.audience?.members.map(m => m.studentId).sort()).toEqual([student.id, extra.id].sort());
+
+    // A draft never counts as homework. Dispatch the same student's 10 mistakes in two batches.
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(`/teacher/learning/${student.id}?view=training&kind=judge`);
+    await page.getByLabel("原错题占比").selectOption("100");
+    await expect(page.getByText(/本次推荐 6 道 · 未发过 6 道 · 曾发过 0 道/)).toBeVisible();
+    await button("加入建议题目 · 6 道").click();
+    await button("预览客观题任务").click();
+    await button("确认下发给 1 名学生").click();
+    await expect(page.getByText(/本次推荐 6 道 · 未发过 4 道 · 曾发过 2 道/)).toBeVisible();
+    await expect(page.getByText("重新选入刚发的小题")).toBeVisible();
+    await expect(button("预览客观题任务")).toHaveCount(0);
+    if (process.env.OJ_SYNC_CAPTURE) {
+      await page.getByText(/本次推荐 6 道 · 未发过 4 道/).locator("..").screenshot({ path: "tmp/qa-rotation.png" });
+    }
+    await button("只加入未发过的题 · 4 道").click();
+    await button("小测").click();
+    await button("预览客观题任务").click();
+    await expect(page.getByText("共 4 题 · 12 分")).toBeVisible();
+    await button("确认下发给 1 名学生").click();
+    await expect(page.getByText(/本次推荐 6 道 · 未发过 0 道 · 曾发过 6 道/)).toBeVisible();
+    const delivered = await db.objectivePracticeItem.findMany({
+      where: { practice: { recipients: { some: { studentId: student.id } } } }, select: { fingerprint: true },
+    });
+    expect(delivered).toHaveLength(10);
+    expect(new Set(delivered.map(d => d.fingerprint)).size).toBe(10);
+  } finally {
+    await db.$disconnect();
+  }
+});
+
 test("teacher previews cross-paper questions, then students correct privately or finish a one-shot quiz", async ({ page }) => {
   const { studentId, sources } = await setup();
   const endpoint = "/api/admin/learning/objective-practice";

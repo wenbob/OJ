@@ -16,6 +16,7 @@ type ExamListItem = {
   durationMin: number | null;
   status: string;
   examType: string;
+  paperRevision: string | null;
   audience: { restricted: boolean; revision: number; _count: { members: number } } | null;
   archivedAt: string | null;
   createdAt: Date | string;
@@ -119,7 +120,7 @@ export function ExamListClient({
                   <ProblemTypeBadge type={exam.examType} />
                 </td>
                 <td className="px-5 py-4 text-sm font-semibold text-ink-700">
-                  {exam._count.problems}
+                  {exam._count.problems}{exam.examType === "objective" ? " 组" : ""}
                 </td>
                 <td className="px-5 py-4 text-sm font-semibold text-ink-700">{exam._count.records}</td>
                 <td className="px-5 py-4 text-sm font-semibold text-ink-700">
@@ -172,11 +173,17 @@ export function ExamListClient({
                       <button
                         className="btn btn-primary px-3 py-2 text-sm"
                         disabled={pendingId === exam.id}
-                        onClick={() =>
-                          mutate(`/api/admin/exams/${exam.id}/publish?audienceRevision=${exam.audience?.revision ?? 0}`, {
-                            method: "POST",
-                          })
-                        }
+                        onClick={() => {
+                          const expected = new URLSearchParams({
+                            audienceRevision: String(exam.audience?.revision ?? 0),
+                            problemCount: String(exam._count.problems),
+                            paperRevision: exam.paperRevision ?? "",
+                          });
+                          if (exam.audience?.restricted) {
+                            expected.set("audienceCount", String(exam.audience._count.members));
+                          }
+                          mutate(`/api/admin/exams/${exam.id}/publish?${expected}`, { method: "POST" });
+                        }}
                         type="button"
                       >
                         发布

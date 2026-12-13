@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { ProblemType } from "@/lib/objectiveProblem";
+import { examPaperRevision } from "@/lib/examPaperRevision";
 import { ExamAudiencePicker, type ExamRoster } from "./exam-audience-picker";
 
 type ExamFormValue = {
@@ -26,12 +27,20 @@ export function ExamFormClient({
     aiEnabled: false,
   },
   lockExamType = false,
+  paper,
+  onExamTypeChange,
+  onSavingChange,
+  editingQuestions = false,
   initialRoster = { restricted: false, revision: 0, students: [] },
   mode,
 }: {
   basePath: "/admin" | "/teacher";
   initialValue?: ExamFormValue;
   lockExamType?: boolean;
+  paper?: Parameters<typeof examPaperRevision>[0];
+  onExamTypeChange?: (type: ProblemType) => void;
+  onSavingChange?: (saving: boolean) => void;
+  editingQuestions?: boolean;
   initialRoster?: ExamRoster;
   mode: "create" | "edit";
 }) {
@@ -62,6 +71,7 @@ export function ExamFormClient({
   }
 
   async function submit() {
+    if (pending || editingQuestions) return;
     if (!form.title.trim()) {
       setMessage("考试名称不能为空");
       return;
@@ -79,10 +89,12 @@ export function ExamFormClient({
     if (!coreLocked && initialRoster.restricted && !roster.restricted &&
         !window.confirm("确定将指定学生考试改为全部学生可参加吗？")) return;
     setPending(true);
+    onSavingChange?.(true);
     setMessage("");
     const url =
       mode === "create" ? "/api/admin/exams" : `/api/admin/exams/${form.id}`;
     try {
+      const publishing = !coreLocked && form.status === "published";
       const response = await fetch(url, {
         method: mode === "create" ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
@@ -93,6 +105,8 @@ export function ExamFormClient({
           status: form.status,
           examType: form.examType,
           aiEnabled: form.aiEnabled,
+          problemCount: publishing ? paper?.length : undefined,
+          paperRevision: publishing && paper ? await examPaperRevision(paper) : undefined,
           audience: coreLocked ? undefined : {
             mode: roster.restricted ? "selected" : "all",
             studentIds: roster.restricted ? roster.students.map((student) => student.id) : [],
@@ -100,14 +114,19 @@ export function ExamFormClient({
           },
         }),
       });
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json();
 
       if (!response.ok) {
         setMessage(data.error ?? "保存失败");
         return;
       }
 
-      const examId = data.exam?.id ?? form.id;
+      const examId = data.exam?.id;
+      if (!Number.isSafeInteger(examId) || examId <= 0 ||
+          (mode === "edit" && examId !== form.id)) {
+        setMessage("未能确认保存结果，请刷新考试列表核对");
+        return;
+      }
       router.push(
         mode === "create"
           ? `${basePath}/exams/${examId}/edit`
@@ -117,6 +136,7 @@ export function ExamFormClient({
       setMessage("网络异常，保存失败，请检查连接后重试");
     } finally {
       setPending(false);
+      onSavingChange?.(false);
     }
   }
 
@@ -127,7 +147,7 @@ export function ExamFormClient({
           {message}
         </p>
       ) : null}
-      <div className="grid gap-4">
+      <fieldset className="grid min-w-0 gap-4" disabled={pending || editingQuestions}>
         <label className="grid gap-2 text-sm font-bold text-ink-800">
           考试名称
           <input
@@ -152,9 +172,11 @@ export function ExamFormClient({
             <select
               className="field"
               disabled={lockExamType || coreLocked}
-              onChange={(event) =>
-                update("examType", event.target.value as ProblemType)
-              }
+              onChange={(event) => {
+                const type = event.target.value as ProblemType;
+                update("examType", type);
+                onExamTypeChange?.(type);
+              }}
               value={form.examType}
             >
               <option value="programming">编程题考试</option>
@@ -227,7 +249,7 @@ export function ExamFormClient({
                 ? "创建考试"
                 : "保存考试"}
         </button>
-      </div>
+      </fieldset>
     </section>
   );
 }

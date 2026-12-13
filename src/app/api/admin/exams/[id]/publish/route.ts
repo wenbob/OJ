@@ -6,6 +6,7 @@ import {
   validateObjectiveItems,
 } from "@/lib/objectiveProblem";
 import { snapshotExamProblems } from "@/lib/examSnapshot";
+import { examPaperRevision } from "@/lib/examPaperRevision";
 import { prisma } from "@/lib/prisma";
 import {
   getExamAccessWhere,
@@ -60,16 +61,32 @@ export async function POST(request: NextRequest, context: RouteContext) {
       if (!existingExam.title.trim()) {
         throw new ExamPublishError(400, "考试标题不能为空");
       }
-      const revision = request.nextUrl.searchParams.get("audienceRevision");
-      if (revision !== null && revision !== String(existingExam.audience?.revision ?? 0)) {
+      const params = request.nextUrl.searchParams;
+      const revision = params.get("audienceRevision");
+      const audienceCount = params.get("audienceCount");
+      const problemCount = params.get("problemCount");
+      const paperRevision = params.get("paperRevision");
+      // Account deletion can shrink the roster without an explicit edit to its revision.
+      if (
+        (revision !== null && revision !== String(existingExam.audience?.revision ?? 0)) ||
+        (audienceCount !== null && (!existingExam.audience?.restricted ||
+          audienceCount !== String(existingExam.audience.members.length)))
+      ) {
         throw new ExamPublishError(409, "考试范围已变化，请刷新后确认名单再发布");
       }
       await validatePublishAudience(tx, existingExam.audience);
+      if (problemCount !== null && problemCount !== String(existingExam.problems.length)) {
+        throw new ExamPublishError(409, "考试题目数量已变化，请刷新后确认题单再发布");
+      }
+      if (paperRevision !== null && paperRevision !== await examPaperRevision(existingExam.problems)) {
+        throw new ExamPublishError(409, "题目、顺序或分值已变化，请刷新后确认题单再发布");
+      }
       if (!existingExam.durationMin || existingExam.durationMin <= 0) {
         throw new ExamPublishError(400, "考试时长必须大于 0 分钟");
       }
       if (existingExam.problems.length === 0) {
-        throw new ExamPublishError(400, "考试至少需要添加 1 道题后才能发布");
+        throw new ExamPublishError(400, existingExam.examType === "objective"
+          ? "考试至少需要添加 1 组客观题后才能发布" : "考试至少需要添加 1 道题后才能发布");
       }
       const mismatchedProblem = existingExam.problems.find(
         (item) => item.problem.problemType !== existingExam.examType,

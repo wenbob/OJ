@@ -1,16 +1,19 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { Activity, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ChevronDown, ChevronUp, LibraryBig, Search } from "lucide-react";
 import {
   archiveTime,
+  drillFilters,
   errorFilters,
+  groupTopicValues,
   kindLabels,
   outcome,
   pickKey,
   reasonOptions,
+  repeatThreshold,
   sourceLabels,
   stateFilters,
   titleFor,
@@ -49,8 +52,10 @@ const filterKeys = [
   "kind",
   "reason",
   "issue",
+  "alsoIssue",
   "state",
   "topic",
+  "groupTopics",
   "q",
   "first",
   "multiple",
@@ -61,20 +66,54 @@ const filterKeys = [
 ];
 const allReasons = Object.fromEntries(reasonOptions.map((r) => [r, r]));
 
+function RepeatMinimum({ value, change }: { value: number; change: (min: string) => void }) {
+  const [draft, setDraft] = useState<string>();
+  return (
+    <label>
+      反复错的最低次数
+      <input
+        className="field mt-1 w-full"
+        type="number"
+        min={2}
+        max={100}
+        value={draft ?? String(value)}
+        aria-invalid={draft !== undefined}
+        onBlur={() => setDraft(undefined)}
+        onChange={(e) => {
+          const input = e.currentTarget;
+          if (!input.value || !input.validity.valid) return setDraft(input.value);
+          setDraft(undefined);
+          change(String(input.valueAsNumber));
+        }}
+      />
+      {draft !== undefined && <span role="alert">请输入 2 至 100 的整数，当前按 {value} 次筛选。</span>}
+    </label>
+  );
+}
+
 export function LearningWorkspace({ studentId, username, basePath, children }: Props) {
   const staff = basePath !== "/student";
   const params = useSearchParams();
   const [selection, select] = useState<Pick[]>([]);
+  const [pending, busy] = useState<"practice" | "distribution" | null>(null);
   const [version, refresh] = useState(0);
+  const [resetKey, resetInputs] = useState(0);
   const raw = params.get("view") ?? "";
   const tabs = Object.entries(views).filter(([k]) => staff || k === "archive" || k === "diagnose");
   const view = tabs.some(([k]) => raw === k) ? raw : staff ? "overview" : "archive";
   const filters: ArchiveFilters = {};
   for (const key of filterKeys)
     if (params.get(key) && (key !== "reason" || staff)) filters[key] = params.get(key)!;
+  const groups = groupTopicValues(filters.groupTopics);
+  const also = (filters.alsoIssue || "").split(",").filter(Boolean);
+  const repeat = filters.issue === "repeat" || also.includes("repeat");
+  if (filters.min) filters.min = String(repeatThreshold(filters.min));
   const set = (next: ArchiveFilters = {}, tab = view, clear = false) => {
     const q = new URLSearchParams(params.toString());
-    if (clear) filterKeys.forEach((k) => q.delete(k));
+    if (clear) {
+      filterKeys.forEach((k) => q.delete(k));
+      resetInputs((n) => n + 1);
+    }
     if (Object.keys(next).length && !next.page) q.delete("page");
     Object.entries(next).forEach(([k, v]) => (v ? q.set(k, v) : q.delete(k)));
     q.set("view", tab);
@@ -84,6 +123,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
   };
   const list = useArchive<ArchiveList>(
     view === "archive" ? archiveUrl("archive", studentId, { ...filters, version }) : "",
+    { keepWhileReloading: true },
   );
   const analysis = useArchive<Diagnostic[]>(
     view === "diagnose" ? archiveUrl("diagnose", studentId, { ...filters, version }) : "",
@@ -118,7 +158,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
       )}
       <nav className="mb-5 flex flex-wrap gap-2" aria-label="学习档案栏目">
         {tabs.map(([key, name]) => (
-          <FilterButton key={key} active={view === key} onClick={() => go(key)}>
+          <FilterButton key={key} disabled={!!pending} active={view === key} onClick={() => go(key)}>
             <span>{name}</span>
             {key === "training" && selection.length > 0 && <b> · {selection.length}</b>}
           </FilterButton>
@@ -143,7 +183,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
               </button>
             </div>
             <form
-              key={filters.q ?? ""}
+              key={JSON.stringify([view, filters.q, resetKey])}
               className="flex min-w-0 flex-wrap gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -193,7 +233,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                 label="错误经历"
                 options={errorFilters}
                 value={filters.issue}
-                onChange={(issue) => set({ issue })}
+                onChange={(issue) => set({ issue, alsoIssue: also.filter((k) => k !== issue).join(",") })}
               />
               <Choice
                 label="当前状态"
@@ -210,7 +250,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                   filters.reason ||
                   filters.multiple ||
                   filters.first ||
-                  filters.issue === "repeat" ||
+                  repeat ||
                   filters.sort
                 )
               }
@@ -254,25 +294,33 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={filters.multiple === "1" || filters.issue === "repeat"}
-                    disabled={filters.issue === "repeat"}
+                    checked={filters.multiple === "1" || repeat}
+                    disabled={repeat}
                     onChange={(e) => set({ multiple: e.target.checked ? "1" : "" })}
                   />
                   范围内反复错
                 </label>
-                <label>
-                  反复错的最低次数
-                  <input
-                    className="field mt-1 w-full"
-                    type="number"
-                    min={2}
-                    max={100}
-                    value={filters.min ?? "3"}
-                    onChange={(e) => set({ min: e.target.value })}
-                  />
-                </label>
+                <RepeatMinimum key={resetKey} value={repeatThreshold(filters.min)} change={(min) => set({ min })} />
               </div>
             </details>
+            {also.map((key) => (
+              <button
+                key={key}
+                className="justify-self-start text-sm font-bold text-clay"
+                onClick={() => set({ alsoIssue: also.filter((k) => k !== key).join(",") })}
+              >
+                同时满足 · {errorFilters[key as keyof typeof errorFilters] || key} ×
+              </button>
+            ))}
+            {groups.map((name) => (
+              <button
+                key={name}
+                className="justify-self-start text-sm font-bold text-clay"
+                onClick={() => set({ groupTopics: groups.length > 1 ? JSON.stringify(groups.filter((t) => t !== name)) : "" })}
+              >
+                知识点或分类 · {name || "未分类"} ×
+              </button>
+            ))}
             {filters.withError && (
               <button
                 className="justify-self-start text-sm font-bold text-clay"
@@ -348,6 +396,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                       <RecordCard
                         key={row.anchor}
                         {...{ row, basePath, studentId, toggle }}
+                        onNoteSaved={staff && filters.reason ? list.reload : undefined}
                         selected={selection.some(
                           (v) => v.problemId === row.problemId && v.caseIndex === row.item,
                         )}
@@ -384,31 +433,21 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                     key={card.key + card.value}
                     className="surface grid content-start gap-3 break-words p-5"
                   >
-                    <p className="arena-kicker">{card.topic ? "知识点或分类" : "作答记录"}</p>
+                    <p className="arena-kicker">{card.key === "topic" ? "知识点或分类" : "作答记录"}</p>
                     <h3 className="text-xl font-black">{card.label}</h3>
                     <p className="text-sm font-bold">{card.description}</p>
                     <p className="text-sm leading-6 text-ink-600">{card.action}</p>
                     <div className="flex flex-wrap gap-2">
                       <button
                         className="btn btn-secondary"
-                        onClick={() =>
-                          set(
-                            { [card.key]: card.value, ...(card.topic ? { withError: "1" } : {}) },
-                            "archive",
-                          )
-                        }
+                        onClick={() => set(drillFilters(filters, card), "archive")}
                       >
                         查看记录
                       </button>
                       {staff && (
                         <button
                           className="btn btn-primary"
-                          onClick={() =>
-                            set(
-                              { [card.key]: card.value, ...(card.topic ? { withError: "1" } : {}) },
-                              "training",
-                            )
-                          }
+                          onClick={() => set(drillFilters(filters, card), "training")}
                         >
                           针对性组题
                         </button>
@@ -421,8 +460,13 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
           )}
         </div>
       )}
-      {view === "training" && basePath !== "/student" && (
-        <PersonalTraining {...{ studentId, username, basePath, filters, selection, select }} />
+      {basePath !== "/student" && (
+        <Activity mode={view === "training" ? "visible" : "hidden"}>
+          <PersonalTraining
+            key={JSON.stringify([studentId, params.get("students"), params.get("retest"), params.get("problems")])}
+            {...{ studentId, username, basePath, filters, selection, select, pending, busy }}
+          />
+        </Activity>
       )}
       {view === "tracking" && basePath !== "/student" && (
         <div className="grid min-w-0 gap-5">
@@ -445,6 +489,7 @@ function RecordCard({
   selected,
   toggle,
   related,
+  onNoteSaved,
 }: {
   row: ArchiveRow;
   studentId: number;
@@ -452,6 +497,7 @@ function RecordCard({
   selected: boolean;
   toggle: (row: ArchiveRow) => void;
   related: () => void;
+  onNoteSaved?: () => void;
 }) {
   const [open, expand] = useState(false);
   const staff = basePath !== "/student";
@@ -526,7 +572,7 @@ function RecordCard({
           </div>
         </div>
       </div>
-      {open && <AttemptTimeline {...{ studentId, row, basePath }} />}
+      {open && <AttemptTimeline {...{ studentId, row, basePath, onNoteSaved }} />}
     </article>
   );
 }
