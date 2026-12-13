@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  audienceDetails,
+  audienceForUpdate,
+  ExamAudienceError,
+  readExamAudience,
+  saveExamAudience,
+  validatePublishAudience,
+} from "@/lib/examAudience";
+import {
   getObjectiveTotalScore,
   isProblemType,
   parseObjectiveItems,
@@ -70,6 +78,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   const exam = await prisma.exam.findFirst({
     where: getExamAccessWhere(auth.user, examId),
     include: {
+      audience: audienceDetails,
       problems: {
         include: {
           problem: {
@@ -131,7 +140,10 @@ export async function PUT(request: NextRequest, context: RouteContext) {
   if (error) return NextResponse.json({ error }, { status: 400 });
   try {
     const exam = await prisma.$transaction(async (tx) => {
-      const current = await tx.exam.findFirst({ where: getExamAccessWhere(auth.user, examId) });
+      const current = await tx.exam.findFirst({
+        where: getExamAccessWhere(auth.user, examId),
+        include: { audience: audienceForUpdate },
+      });
       if (!current) throw new ExamLifecycleError(404, "考试不存在");
       if (current.archivedAt) throw new ExamLifecycleError(409, "已归档考试只允许查看历史记录或取消归档");
       if (current.status === "ended") {
@@ -154,6 +166,13 @@ export async function PUT(request: NextRequest, context: RouteContext) {
           payload.examType !== current.examType);
       if (publishedCoreChanged) {
         throw new ExamLifecycleError(409, "已发布考试只能切换 AI 开关或结束考试");
+      }
+      const audience = readExamAudience(body);
+      if (audience) {
+        if (current.status !== "draft") throw new ExamLifecycleError(409, "只有草稿可以修改考试范围");
+        await saveExamAudience(tx, examId, current.audience, audience);
+      } else if (current.status === "draft" && payload.status === "published") {
+        await validatePublishAudience(tx, current.audience);
       }
       const examProblems = await tx.examProblem.findMany({
         where: { examId },
@@ -232,7 +251,9 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     if (exam.status === "ended") await settleEndedExamRecords(examId);
     return NextResponse.json({ exam });
   } catch (error) {
-    if (error instanceof ExamLifecycleError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof ExamLifecycleError || error instanceof ExamAudienceError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("[EXAM_UPDATE_ERROR]", { examId, message: error instanceof Error ? error.message : "unknown" });
     return NextResponse.json({ error: "更新考试失败，请刷新后重试" }, { status: 500 });
   }

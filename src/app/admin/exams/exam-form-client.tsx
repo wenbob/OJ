@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { ProblemType } from "@/lib/objectiveProblem";
+import { ExamAudiencePicker, type ExamRoster } from "./exam-audience-picker";
 
 type ExamFormValue = {
   id?: number;
@@ -25,15 +26,18 @@ export function ExamFormClient({
     aiEnabled: false,
   },
   lockExamType = false,
+  initialRoster = { restricted: false, revision: 0, students: [] },
   mode,
 }: {
   basePath: "/admin" | "/teacher";
   initialValue?: ExamFormValue;
   lockExamType?: boolean;
+  initialRoster?: ExamRoster;
   mode: "create" | "edit";
 }) {
   const router = useRouter();
   const [form, setForm] = useState(initialValue);
+  const [roster, setRoster] = useState(initialRoster);
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   const coreLocked = mode === "edit" && initialValue.status !== "draft";
@@ -68,6 +72,12 @@ export function ExamFormClient({
       return;
     }
 
+    if (!coreLocked && roster.restricted && !roster.students.length) {
+      setMessage("请至少选择一名学生");
+      return;
+    }
+    if (!coreLocked && initialRoster.restricted && !roster.restricted &&
+        !window.confirm("确定将指定学生考试改为全部学生可参加吗？")) return;
     setPending(true);
     setMessage("");
     const url =
@@ -83,6 +93,11 @@ export function ExamFormClient({
           status: form.status,
           examType: form.examType,
           aiEnabled: form.aiEnabled,
+          audience: coreLocked ? undefined : {
+            mode: roster.restricted ? "selected" : "all",
+            studentIds: roster.restricted ? roster.students.map((student) => student.id) : [],
+            revision: roster.revision,
+          },
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -178,6 +193,7 @@ export function ExamFormClient({
             </select>
           </label>
         </div>
+        <ExamAudiencePicker value={roster} onChange={setRoster} locked={coreLocked} pending={pending} />
         {coreLocked ? (
           <p className="text-xs font-semibold text-ink-600">
             {endedLocked

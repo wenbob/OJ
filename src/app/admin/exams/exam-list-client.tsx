@@ -16,6 +16,7 @@ type ExamListItem = {
   durationMin: number | null;
   status: string;
   examType: string;
+  audience: { restricted: boolean; revision: number; _count: { members: number } } | null;
   archivedAt: string | null;
   createdAt: Date | string;
   createdBy: {
@@ -87,6 +88,9 @@ export function ExamListClient({
                 <td className="px-5 py-4">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <p className="font-black">{exam.title}</p>
+                    <UiBadge tone={exam.audience?.restricted ? "info" : "neutral"}>
+                      {exam.audience?.restricted ? `指定 ${exam.audience._count.members} 人` : "全部学生"}
+                    </UiBadge>
                     <UiBadge
                       className="inline-flex max-w-48 border border-clay/25 bg-clay/10 px-2 py-1 text-[10px] font-black text-clay"
                       title={
@@ -169,7 +173,7 @@ export function ExamListClient({
                         className="btn btn-primary px-3 py-2 text-sm"
                         disabled={pendingId === exam.id}
                         onClick={() =>
-                          mutate(`/api/admin/exams/${exam.id}/publish`, {
+                          mutate(`/api/admin/exams/${exam.id}/publish?audienceRevision=${exam.audience?.revision ?? 0}`, {
                             method: "POST",
                           })
                         }

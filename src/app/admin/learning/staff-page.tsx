@@ -1,4 +1,5 @@
 // Shared server page for administrator and teacher shells.
+import { LearningGroups } from "@/components/LearningGroups";
 import { FilterLink } from "@/components/FilterChip";
 import { AcademyEmptyState } from "@/components/AcademyEmptyState";
 import { PageHeading } from "@/components/PageHeading";
@@ -38,7 +39,7 @@ export async function StaffLearningPage({
             <p className="arena-kicker text-[#d7a062]">Learning Command</p>
             <PageHeading kind="learning" size="hero" className="mt-2">教师学情看板</PageHeading>
             <p className="mt-3 max-w-2xl text-sm font-semibold leading-6 text-[#d7d0c2]">
-              用日常和考试中的编程提交识别真实困难，再从现有题库组织专项练习。
+              概览统计编程提交。进入学生档案，可按阶段检索编程、选择和判断题，安排复习与考试。
             </p>
           </div>
           <WindowTabs basePath={basePath} current={window} />
@@ -50,6 +51,7 @@ export async function StaffLearningPage({
         </div>
       </section>
 
+      <LearningGroups basePath={basePath} period={window} key={window}/>
       <section className="surface mt-7 overflow-hidden">
         <div className="border-b border-ink-950/10 p-5">
           <p className="arena-kicker">Small Class View</p>

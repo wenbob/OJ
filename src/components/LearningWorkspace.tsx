@@ -1,0 +1,532 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { ChevronDown, ChevronUp, LibraryBig, Search } from "lucide-react";
+import {
+  archiveTime,
+  errorFilters,
+  kindLabels,
+  outcome,
+  pickKey,
+  reasonOptions,
+  sourceLabels,
+  stateFilters,
+  titleFor,
+  type ArchiveFilters,
+  type ArchiveList,
+  type ArchiveRow,
+  type Diagnostic,
+  type Pick,
+} from "@/lib/archiveShared";
+import { AcademyEmptyState } from "./AcademyEmptyState";
+import { UiBadge } from "./UiBadge";
+import { FilterButton } from "./FilterChip";
+import { AttemptTimeline } from "./AttemptTimeline";
+import { archiveUrl, Choice, levels, Pager, useArchive } from "./ArchiveTools";
+import { LearningStages } from "./LearningStages";
+import { PersonalTraining } from "./PersonalTraining";
+import { LearningTracking } from "./LearningTracking";
+import { ObjectivePracticeHistory } from "./ObjectivePracticeBuilder";
+import { PageHeading } from "./PageHeading";
+
+type Base = "/admin" | "/teacher" | "/student";
+type Props = { studentId: number; username: string; basePath: Base; children?: ReactNode };
+const views = {
+  overview: "学情概览",
+  archive: "做题档案",
+  diagnose: "错题分析",
+  training: "个性化训练",
+  tracking: "作业与考试跟踪",
+};
+const filterKeys = [
+  "from",
+  "to",
+  "source",
+  "stage",
+  "level",
+  "kind",
+  "reason",
+  "issue",
+  "state",
+  "topic",
+  "q",
+  "first",
+  "multiple",
+  "withError",
+  "min",
+  "sort",
+  "page",
+];
+const allReasons = Object.fromEntries(reasonOptions.map((r) => [r, r]));
+
+export function LearningWorkspace({ studentId, username, basePath, children }: Props) {
+  const staff = basePath !== "/student";
+  const params = useSearchParams();
+  const [selection, select] = useState<Pick[]>([]);
+  const [version, refresh] = useState(0);
+  const raw = params.get("view") ?? "";
+  const tabs = Object.entries(views).filter(([k]) => staff || k === "archive" || k === "diagnose");
+  const view = tabs.some(([k]) => raw === k) ? raw : staff ? "overview" : "archive";
+  const filters: ArchiveFilters = {};
+  for (const key of filterKeys)
+    if (params.get(key) && (key !== "reason" || staff)) filters[key] = params.get(key)!;
+  const set = (next: ArchiveFilters = {}, tab = view, clear = false) => {
+    const q = new URLSearchParams(params.toString());
+    if (clear) filterKeys.forEach((k) => q.delete(k));
+    if (Object.keys(next).length && !next.page) q.delete("page");
+    Object.entries(next).forEach(([k, v]) => (v ? q.set(k, v) : q.delete(k)));
+    q.set("view", tab);
+    const url = location.pathname + "?" + q.toString();
+    if (tab === view) window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
+  };
+  const list = useArchive<ArchiveList>(
+    view === "archive" ? archiveUrl("archive", studentId, { ...filters, version }) : "",
+  );
+  const analysis = useArchive<Diagnostic[]>(
+    view === "diagnose" ? archiveUrl("diagnose", studentId, { ...filters, version }) : "",
+  );
+  const go = (tab: string) => set({}, tab);
+  function toggle(row: ArchiveRow) {
+    const p: Pick = {
+      ...row,
+      caseIndex: row.item,
+      title: titleFor(row),
+      reason: row.errors ? `历史错 ${row.errors} 次` : "从做题档案选入",
+    };
+    const key = pickKey(p);
+    select((prev) =>
+      prev.some((v) => pickKey(v) === key) ? prev.filter((v) => pickKey(v) !== key) : [...prev, p],
+    );
+  }
+  return (
+    <div className="min-w-0">
+      {view !== "overview" && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <PageHeading kind="learning">{staff ? username + " 的学情" : "我的学习档案"}</PageHeading>
+          <Link
+            className="text-sm font-bold text-steel"
+            href={
+              staff ? basePath + "/learning?window=" + (params.get("window") || "30d") : "/student/review"
+            }
+          >
+            ← {staff ? "返回学情看板" : "返回错题本"}
+          </Link>
+        </div>
+      )}
+      <nav className="mb-5 flex flex-wrap gap-2" aria-label="学习档案栏目">
+        {tabs.map(([key, name]) => (
+          <FilterButton key={key} active={view === key} onClick={() => go(key)}>
+            <span>{name}</span>
+            {key === "training" && selection.length > 0 && <b> · {selection.length}</b>}
+          </FilterButton>
+        ))}
+      </nav>
+      {view === "overview" && children}
+      {(view === "archive" || view === "diagnose") && (
+        <div className="grid min-w-0 gap-4">
+          {view === "archive" && staff && (
+            <LearningStages studentId={studentId} onChange={() => refresh((x) => x + 1)} />
+          )}
+          <section className="surface grid min-w-0 gap-4 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="arena-kicker">{view === "archive" ? "Practice history" : "Review signals"}</p>
+                <h2 className="mt-1 text-xl font-black">
+                  {view === "archive" ? "检索历史作答" : "从记录找线索"}
+                </h2>
+              </div>
+              <button className="text-sm font-bold text-steel" onClick={() => set({}, view, true)}>
+                清空筛选
+              </button>
+            </div>
+            <form
+              key={filters.q ?? ""}
+              className="flex min-w-0 flex-wrap gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                set({ q: String(new FormData(e.currentTarget).get("q") ?? "").trim() });
+              }}
+            >
+              <input
+                name="q"
+                type="search"
+                className="field min-w-0 flex-1"
+                aria-label="搜索做题档案"
+                maxLength={100}
+                defaultValue={filters.q}
+                placeholder="题号、题名、分类、标签或小题内容"
+              />
+              <button type="submit" className="btn btn-secondary">
+                <Search size={15} />
+                检索
+              </button>
+            </form>
+            <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+              <Choice
+                label="题型"
+                options={kindLabels}
+                value={filters.kind}
+                onChange={(kind) => set({ kind })}
+              />
+              <Choice
+                label="做题时的阶段"
+                options={levels}
+                value={filters.stage}
+                onChange={(stage) => set({ stage })}
+              />
+              <Choice
+                label="题目级别"
+                options={levels}
+                value={filters.level}
+                onChange={(level) => set({ level })}
+              />
+              <Choice
+                label="作答来源"
+                options={sourceLabels}
+                value={filters.source}
+                onChange={(source) => set({ source })}
+              />
+              <Choice
+                label="错误经历"
+                options={errorFilters}
+                value={filters.issue}
+                onChange={(issue) => set({ issue })}
+              />
+              <Choice
+                label="当前状态"
+                options={stateFilters}
+                value={filters.state}
+                onChange={(state) => set({ state })}
+              />
+            </div>
+            <details
+              open={
+                !!(
+                  filters.from ||
+                  filters.to ||
+                  filters.reason ||
+                  filters.multiple ||
+                  filters.first ||
+                  filters.issue === "repeat" ||
+                  filters.sort
+                )
+              }
+            >
+              <summary className="cursor-pointer text-sm font-bold text-steel">日期、错因与重复次数</summary>
+              <div className="mt-3 grid min-w-0 gap-3 text-xs font-bold sm:grid-cols-2 lg:grid-cols-4">
+                {["from", "to"].map((key, i) => (
+                  <label key={key}>
+                    {i ? "结束日期" : "开始日期"}（北京时间）
+                    <input
+                      type="date"
+                      className="field mt-1 w-full min-w-0"
+                      value={filters[key] ?? ""}
+                      onChange={(e) => set({ [key]: e.target.value })}
+                    />
+                  </label>
+                ))}
+                {staff && (
+                  <Choice
+                    label="教师确认的错因"
+                    options={allReasons}
+                    value={filters.reason}
+                    onChange={(reason) => set({ reason })}
+                  />
+                )}
+                <Choice
+                  label="排序"
+                  options={{ errors: "范围内错误最多" }}
+                  all="最近作答优先"
+                  value={filters.sort}
+                  onChange={(sort) => set({ sort })}
+                />
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={filters.first === "1"}
+                    onChange={(e) => set({ first: e.target.checked ? "1" : "" })}
+                  />
+                  首次有效作答就错
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={filters.multiple === "1" || filters.issue === "repeat"}
+                    disabled={filters.issue === "repeat"}
+                    onChange={(e) => set({ multiple: e.target.checked ? "1" : "" })}
+                  />
+                  范围内反复错
+                </label>
+                <label>
+                  反复错的最低次数
+                  <input
+                    className="field mt-1 w-full"
+                    type="number"
+                    min={2}
+                    max={100}
+                    value={filters.min ?? "3"}
+                    onChange={(e) => set({ min: e.target.value })}
+                  />
+                </label>
+              </div>
+            </details>
+            {filters.withError && (
+              <button
+                className="justify-self-start text-sm font-bold text-clay"
+                onClick={() => set({ withError: "" })}
+              >
+                仅范围内曾错 ×
+              </button>
+            )}
+            {filters.topic && (
+              <button
+                className="justify-self-start text-sm font-bold text-clay"
+                onClick={() => set({ topic: "" })}
+              >
+                知识点或分类 · {filters.topic} ×
+              </button>
+            )}
+            <p className="text-xs leading-5 text-ink-600">
+              按编程整题和客观小题计数。阶段按作答日期匹配，题目级别可由题库信息推断。漏答和格式待核单列。首次、通过及最近结果保留全部历史。
+            </p>
+          </section>
+          {view === "archive" ? (
+            <>
+              {list.status}
+              {list.data && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        ["", "全部", "all"],
+                        ["ever", "曾错", "ever"],
+                        ["relapse", "通过后又错", "relapse"],
+                        ["across", "跨天错", "across"],
+                        ["blank", "漏答", "blank"],
+                        ["invalid", "待核", "invalid"],
+                      ] as const
+                    ).map(([key, label, count]) => (
+                      <FilterButton
+                        key={key}
+                        active={
+                          (filters.issue || "") === key &&
+                          !filters.state &&
+                          !filters.first &&
+                          !filters.multiple &&
+                          !filters.withError
+                        }
+                        onClick={() => set({ issue: key, state: "", first: "", multiple: "", withError: "" })}
+                      >
+                        {label} {list.data!.summary[count]}
+                      </FilterButton>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-bold">
+                      匹配 {list.data.total} 道 · 下方次数按筛选范围显示
+                    </span>
+                    {staff && (
+                      <button className="btn btn-primary" onClick={() => go("training")}>
+                        <LibraryBig size={16} />
+                        去组题 · 已选 {selection.length}
+                      </button>
+                    )}
+                  </div>
+                  <section className="surface min-w-0 divide-y divide-ink-950/10 overflow-hidden">
+                    {!list.data.rows.length && (
+                      <AcademyEmptyState
+                        compact
+                        icon="learning"
+                        title="没有匹配的作答"
+                        description="可切换题型、级别或清空筛选。未标注阶段的作答可单独查询。"
+                      />
+                    )}
+                    {list.data.rows.map((row) => (
+                      <RecordCard
+                        key={row.anchor}
+                        {...{ row, basePath, studentId, toggle }}
+                        selected={selection.some(
+                          (v) => v.problemId === row.problemId && v.caseIndex === row.item,
+                        )}
+                        related={() =>
+                          set(
+                            { topic: row.category, kind: row.kind === "unknown" ? "" : row.kind },
+                            "training",
+                          )
+                        }
+                      />
+                    ))}
+                    <Pager
+                      page={list.data.page}
+                      pages={list.data.pages}
+                      change={(n) => set({ page: String(n) })}
+                    />
+                  </section>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {analysis.status}
+              {analysis.data?.length === 0 && (
+                <AcademyEmptyState
+                  compact
+                  title="当前没有足够的错题记录"
+                  description="可放宽日期或题型范围，查看更早的记录。"
+                />
+              )}
+              <div className="grid min-w-0 gap-4 md:grid-cols-2">
+                {analysis.data?.map((card) => (
+                  <article
+                    key={card.key + card.value}
+                    className="surface grid content-start gap-3 break-words p-5"
+                  >
+                    <p className="arena-kicker">{card.topic ? "知识点或分类" : "作答记录"}</p>
+                    <h3 className="text-xl font-black">{card.label}</h3>
+                    <p className="text-sm font-bold">{card.description}</p>
+                    <p className="text-sm leading-6 text-ink-600">{card.action}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        className="btn btn-secondary"
+                        onClick={() =>
+                          set(
+                            { [card.key]: card.value, ...(card.topic ? { withError: "1" } : {}) },
+                            "archive",
+                          )
+                        }
+                      >
+                        查看记录
+                      </button>
+                      {staff && (
+                        <button
+                          className="btn btn-primary"
+                          onClick={() =>
+                            set(
+                              { [card.key]: card.value, ...(card.topic ? { withError: "1" } : {}) },
+                              "training",
+                            )
+                          }
+                        >
+                          针对性组题
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {view === "training" && basePath !== "/student" && (
+        <PersonalTraining {...{ studentId, username, basePath, filters, selection, select }} />
+      )}
+      {view === "tracking" && basePath !== "/student" && (
+        <div className="grid min-w-0 gap-5">
+          {params.get("created") === "1" && (
+            <p role="status" className="bg-emerald-50 p-3 text-sm font-bold text-emerald-800">
+              编程专项已下发，可在下方查看完成情况。
+            </p>
+          )}
+          <LearningTracking studentId={studentId} basePath={basePath} />
+          <ObjectivePracticeHistory studentId={studentId} />
+        </div>
+      )}
+    </div>
+  );
+}
+function RecordCard({
+  row,
+  studentId,
+  basePath,
+  selected,
+  toggle,
+  related,
+}: {
+  row: ArchiveRow;
+  studentId: number;
+  basePath: Base;
+  selected: boolean;
+  toggle: (row: ArchiveRow) => void;
+  related: () => void;
+}) {
+  const [open, expand] = useState(false);
+  const staff = basePath !== "/student";
+  return (
+    <article className={selected ? "bg-steel/10" : ""}>
+      <div className="flex min-w-0 items-start gap-3 p-4 sm:p-5">
+        {staff && (
+          <input
+            type="checkbox"
+            className="mt-1 h-5 w-5 shrink-0 accent-steel"
+            disabled={!row.usable}
+            checked={selected && row.usable}
+            onChange={() => toggle(row)}
+            aria-label={"选择 " + titleFor(row)}
+          />
+        )}
+        <div className="grid min-w-0 flex-1 gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-ink-600">
+            <span>
+              #{row.problemId} · {kindLabels[row.kind]}
+            </span>
+            <span>
+              {row.category} ·{" "}
+              {row.level ? levels[row.level] + (row.inferredLevel ? "（推断）" : "") : "级别未标注"}
+            </span>
+            {!row.usable && <UiBadge tone="warning">{row.archived ? "已下架" : "历史版本待核"}</UiBadge>}
+            {row.blanks > 0 && <UiBadge tone="neutral">累计漏答 {row.blanks} 次</UiBadge>}
+            {row.invalid > 0 && <UiBadge tone="neutral">待核 {row.invalid} 次</UiBadge>}
+            {row.firstWrong && <UiBadge tone="accent">首次做错</UiBadge>}
+            {row.relapse && <UiBadge tone="warning">通过后又错</UiBadge>}
+          </div>
+          <h3 className="break-words font-black">{titleFor(row)}</h3>
+          {!!row.topics.length && (
+            <p className="text-xs text-steel">
+              {row.inferredTopics ? "参考知识点" : "已标注知识点"} · {row.topics.join(" / ")}
+            </p>
+          )}
+          {row.stem && (
+            <p className="line-clamp-2 break-words text-sm text-ink-600">
+              {row.stem.split("\n").slice(1).join(" ")}
+            </p>
+          )}
+          <p className="break-words text-sm">
+            范围内作答 {row.scopeCount} 次 · 错 {row.scopedErrors} 次　
+            <span className="text-ink-600">
+              累计错 {row.errors} 次 / {row.errorDays} 天 · {row.passed ? "曾通过" : "未通过"}
+            </span>
+          </p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-600">
+            <UiBadge tone={row.latest === "Accepted" ? "success" : "warning"}>
+              最近{row.latest === "Accepted" && row.errors ? "已纠正" : outcome(row.latest)}
+            </UiBadge>
+            最近作答 {archiveTime(row.at)} · {sourceLabels[row.source]} ·{" "}
+            {row.stage ? levels[row.stage] : "阶段未标注"}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-sm font-bold text-steel">
+            <button
+              aria-expanded={open}
+              className="inline-flex items-center gap-1"
+              onClick={() => expand(!open)}
+            >
+              {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              {open ? "收起轨迹" : "查看作答轨迹"}
+            </button>
+            {staff ? (
+              <button onClick={related}>找同类题</button>
+            ) : (
+              row.usable && (
+                <Link href={"/student/problems/" + row.problemId}>{row.item ? "重练整组" : "重练此题"}</Link>
+              )
+            )}
+          </div>
+        </div>
+      </div>
+      {open && <AttemptTimeline {...{ studentId, row, basePath }} />}
+    </article>
+  );
+}

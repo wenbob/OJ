@@ -45,6 +45,7 @@ import { getAiCooldownSeconds } from "@/lib/aiRuntimeSettings";
 import { requireApiUser } from "@/lib/auth";
 import { isExamSubmissionOnTime } from "@/lib/examScoring";
 import { normalizeProblemType } from "@/lib/objectiveProblem";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import {
   PayloadTooLargeError,
@@ -605,6 +606,12 @@ export async function handleProblemAssist(
         exam: {
           select: {
             aiEnabled: true,
+            audience: {
+              select: {
+                restricted: true,
+                members: { where: { studentId: auth.user.id }, select: { studentId: true } },
+              },
+            },
             durationMin: true,
             status: true,
             title: true,
@@ -627,6 +634,10 @@ export async function handleProblemAssist(
 
     const activeExamRecord = activeExamRecords[0];
     if (activeExamRecord) {
+      const roster = activeExamRecord.exam.audience;
+      if (roster?.restricted && !roster.members.length) {
+        return NextResponse.json({ error: "考试不存在" }, { status: 404 });
+      }
       if (
         requestedExamId !== null &&
         requestedExamId !== activeExamRecord.examId
@@ -683,7 +694,10 @@ export async function handleProblemAssist(
   } else if (!activeExamResolved) {
     const [exam, examRecord] = await Promise.all([
       prisma.exam.findUnique({
-        where: { id: examId },
+        where: {
+          id: examId,
+          ...(options.audience === "student" ? studentExamAccess(auth.user.id) : {}),
+        },
         include: {
           problems: {
             where: { problemId },

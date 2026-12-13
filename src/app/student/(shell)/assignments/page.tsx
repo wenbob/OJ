@@ -43,6 +43,11 @@ export default async function StudentAssignmentsPage() {
         </div>
       </section>
 
+      <Link className="surface arena-link-card mt-5 flex flex-wrap items-center justify-between gap-3 p-4" href="/student/objective-practice">
+        <span className="font-bold text-steel">客观题复习与小测</span>
+        <span className="inline-flex items-center gap-2 text-sm text-ink-700">查看老师下发的选择题和判断题 <ArrowRight size={15} /></span>
+      </Link>
+
       {rows.length === 0 ? (
         <section className="surface mt-6">
           <AcademyEmptyState kind="assignment" title="暂时没有专项练习" description="继续完成日常刷题，老师会根据你的训练情况安排更有针对性的练习。" href="/student/problems" action="先去日常刷题" />

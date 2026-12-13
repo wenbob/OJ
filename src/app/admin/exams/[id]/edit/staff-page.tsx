@@ -3,6 +3,7 @@ import { PageHeading } from "@/components/PageHeading";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { normalizeProblemType } from "@/lib/objectiveProblem";
+import { audienceDetails } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { getOrderedProblemCategories } from "@/lib/problemOrdering";
 import {
@@ -30,6 +31,7 @@ export async function StaffEditExamPage({
   const exam = await prisma.exam.findFirst({
     where: getExamAccessWhere(user, examId),
     include: {
+      audience: audienceDetails,
       problems: {
         include: {
           problem: {
@@ -66,6 +68,11 @@ export async function StaffEditExamPage({
     status: exam.status,
     examType: normalizeProblemType(exam.examType),
     aiEnabled: exam.aiEnabled,
+    roster: {
+      restricted: exam.audience?.restricted ?? false,
+      revision: exam.audience?.revision ?? 0,
+      students: exam.audience?.members.map((row) => row.student) ?? [],
+    },
     problems: exam.problems.map((item) => ({
       ...item,
       problem: {

@@ -55,6 +55,9 @@ describe("staff exam collection access", () => {
       expect.objectContaining({
         include: {
           _count: { select: { problems: true, records: true } },
+          audience: {
+            select: { restricted: true, revision: true, _count: { select: { members: true } } },
+          },
           createdBy: { select: { id: true, role: true, username: true } },
         },
         where: { createdById: 7, archivedAt: null },

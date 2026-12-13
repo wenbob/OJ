@@ -24,6 +24,7 @@ import {
   parseObjectiveItems,
 } from "@/lib/objectiveProblem";
 import { getDisplaySamples } from "@/lib/problemSamples";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { getDefaultCppTemplate } from "@/lib/settings";
 
@@ -56,7 +57,7 @@ export default async function StudentExamTakePage({
 
   const [exam, checkedRecord, studentProfile] = await Promise.all([
     prisma.exam.findUnique({
-      where: { id: examId },
+      where: { id: examId, ...studentExamAccess(user.id) },
       include: {
         problems: {
           include: {

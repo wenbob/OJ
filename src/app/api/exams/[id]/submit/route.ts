@@ -4,6 +4,7 @@ import {
   finishExamRecord,
   isExamExpired,
 } from "@/lib/examScoring";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = {
@@ -64,6 +65,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
   const record = await prisma.examRecord.findUnique({
     where: {
+      exam: studentExamAccess(auth.user.id),
       examId_userId: {
         examId,
         userId: auth.user.id,

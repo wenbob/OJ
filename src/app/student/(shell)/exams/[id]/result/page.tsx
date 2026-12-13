@@ -12,6 +12,7 @@ import {
   getExamEndAt,
 } from "@/lib/examScoring";
 import { formatDate } from "@/lib/format";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { UiBadge } from "@/components/UiBadge";
 
@@ -27,7 +28,7 @@ export default async function StudentExamResultPage({ params }: PageProps) {
 
   const [exam, record] = await Promise.all([
     prisma.exam.findUnique({
-      where: { id: examId },
+      where: { id: examId, ...studentExamAccess(user.id) },
       select: {
         id: true,
         title: true,

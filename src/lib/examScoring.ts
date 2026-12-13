@@ -4,6 +4,7 @@ import {
   getObjectiveTotalScore,
   parseObjectiveItems,
 } from "@/lib/objectiveProblem";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { runExamRecordSerialized } from "@/lib/examStartLock";
 
@@ -398,6 +399,7 @@ export async function expireExamRecordIfNeeded({
 }) {
   const record = await prisma.examRecord.findUnique({
     where: {
+      exam: studentExamAccess(userId),
       examId_userId: {
         examId,
         userId,

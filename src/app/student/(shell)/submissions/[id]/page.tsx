@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { SubmissionDetailView } from "@/components/SubmissionDetailView";
 import { requirePageUser } from "@/lib/auth";
+import { studentSubmissionAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { sanitizeSubmissionForStudent } from "@/lib/submissionVisibility";
 
@@ -15,7 +16,7 @@ export default async function StudentSubmissionDetailPage({ params }: PageProps)
   if (!Number.isInteger(submissionId)) notFound();
 
   const submission = await prisma.submission.findFirst({
-    where: { id: submissionId, userId: user.id },
+    where: { id: submissionId, ...studentSubmissionAccess(user.id) },
     include: {
       exam: { select: { id: true, title: true } },
       user: { select: { id: true, username: true } },

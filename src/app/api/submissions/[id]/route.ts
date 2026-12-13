@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { studentSubmissionAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { sanitizeSubmissionForStudent } from "@/lib/submissionVisibility";
 
@@ -18,7 +19,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   }
 
   const submission = await prisma.submission.findFirst({
-    where: { id: submissionId, userId: auth.user.id },
+    where: { id: submissionId, ...studentSubmissionAccess(auth.user.id) },
     include: {
       user: { select: { id: true, username: true } },
       problem: { select: { id: true, title: true } },

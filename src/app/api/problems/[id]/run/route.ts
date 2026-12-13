@@ -15,6 +15,7 @@ import {
 } from "@/lib/judgeQueue";
 import { normalizeProblemType } from "@/lib/objectiveProblem";
 import { getDisplaySamples } from "@/lib/problemSamples";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import {
   PayloadTooLargeError,
@@ -169,7 +170,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const [exam, examRecord] = await Promise.all([
       prisma.exam.findUnique({
-        where: { id: examId },
+        where: { id: examId, ...studentExamAccess(auth.user.id) },
         select: {
           durationMin: true,
           archivedAt: true,

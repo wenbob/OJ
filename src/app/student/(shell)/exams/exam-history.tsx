@@ -9,13 +9,14 @@ import { UiBadge } from "@/components/UiBadge";
 import { calculateExamScore, getExamEndAt } from "@/lib/examScoring";
 import { formatDate } from "@/lib/format";
 import { readPaginationFromObject, buildPaginationMeta } from "@/lib/pagination";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 
 export async function StudentExamHistory({ userId, query }: {
   userId: number; query: Record<string, string | string[] | undefined>;
 }) {
   const { page, pageSize, skip } = readPaginationFromObject(query);
-  const where = { userId, OR: [{ status: { not: "in_progress" } }, { exam: { status: "ended" } }] };
+  const where = { userId, exam: studentExamAccess(userId), OR: [{ status: { not: "in_progress" } }, { exam: { status: "ended" } }] };
   const [records, total] = await Promise.all([
     prisma.examRecord.findMany({ where, skip, take: pageSize,
       orderBy: [{ startedAt: "desc" }, { id: "desc" }],

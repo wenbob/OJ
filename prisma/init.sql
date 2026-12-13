@@ -1,4 +1,13 @@
 PRAGMA foreign_keys=OFF;
+DROP TABLE IF EXISTS "LearningObservation";
+DROP TABLE IF EXISTS "ObjectivePracticeAttempt";
+DROP TABLE IF EXISTS "ObjectivePracticeRecipient";
+DROP TABLE IF EXISTS "ObjectivePracticeItem";
+DROP TABLE IF EXISTS "ObjectivePractice";
+DROP TABLE IF EXISTS "ExamAudienceMember";
+DROP TABLE IF EXISTS "ExamAudience";
+DROP TABLE IF EXISTS "ProblemLearningLabel";
+DROP TABLE IF EXISTS "StudentLearningStage";
 DROP TABLE IF EXISTS "StudentPointAdjustment";
 
 DROP TABLE IF EXISTS "AnnouncementRead";
@@ -652,5 +661,166 @@ WHEN OLD."status" = 'ended' AND NEW."status" <> 'ended'
 BEGIN
   SELECT RAISE(ABORT, 'EXAM_ENDED_IMMUTABLE');
 END;
+
+-- Dates are inclusive calendar days in Asia/Shanghai. An open end covers future days.
+CREATE TABLE "StudentLearningStage" (
+  "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "studentId" INTEGER NOT NULL REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "level" INTEGER NOT NULL CHECK ("level" BETWEEN 1 AND 8),
+  "startDate" TEXT NOT NULL CHECK (date("startDate", '+0 days') IS "startDate"),
+  "endDate" TEXT CHECK ("endDate" IS NULL OR (date("endDate", '+0 days') IS "endDate" AND "startDate" <= "endDate")),
+  "createdById" INTEGER REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE,
+  "updatedAt" BIGINT NOT NULL,
+  "revision" INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX "StudentLearningStage_studentId_startDate_idx" ON "StudentLearningStage"("studentId","startDate");
+
+CREATE TRIGGER "StudentLearningStage_insert_guard"
+BEFORE INSERT ON "StudentLearningStage"
+WHEN EXISTS (
+  SELECT 1 FROM "StudentLearningStage" s WHERE s."studentId" = NEW."studentId"
+    AND (s."endDate" IS NULL OR s."endDate" >= NEW."startDate")
+    AND (NEW."endDate" IS NULL OR NEW."endDate" >= s."startDate")
+)
+BEGIN
+  SELECT RAISE(ABORT, 'LEARNING_STAGE_OVERLAP');
+END;
+
+CREATE TRIGGER "StudentLearningStage_update_guard"
+BEFORE UPDATE OF "studentId", "startDate", "endDate" ON "StudentLearningStage"
+WHEN EXISTS (
+  SELECT 1 FROM "StudentLearningStage" s WHERE s."studentId" = NEW."studentId" AND s."id" <> OLD."id"
+    AND (s."endDate" IS NULL OR s."endDate" >= NEW."startDate")
+    AND (NEW."endDate" IS NULL OR NEW."endDate" >= s."startDate")
+)
+BEGIN
+  SELECT RAISE(ABORT, 'LEARNING_STAGE_OVERLAP');
+END;
+
+-- itemNumber=0 labels the whole problem. Objective items are numbered from one.
+CREATE TABLE "ProblemLearningLabel" (
+  "problemId" INTEGER NOT NULL REFERENCES "Problem"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "itemNumber" INTEGER NOT NULL CHECK ("itemNumber" >= 0),
+  "level" INTEGER CHECK ("level" BETWEEN 1 AND 8),
+  "topics" TEXT NOT NULL DEFAULT '[]' CHECK (json_valid("topics") AND json_type("topics") = 'array'),
+  "createdById" INTEGER REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE,
+  "updatedAt" BIGINT NOT NULL,
+  "revision" INTEGER NOT NULL DEFAULT 1,
+  "stale" INTEGER NOT NULL DEFAULT 0 CHECK ("stale" IN (0,1)),
+  PRIMARY KEY ("problemId", "itemNumber")
+);
+
+-- A previously reviewed item must not follow a new question at the same index.
+CREATE TRIGGER "ProblemLearningLabel_content_guard"
+AFTER UPDATE OF "title", "description", "problemType", "category", "difficulty", "objectiveItems" ON "Problem"
+WHEN NEW."title" IS NOT OLD."title" OR NEW."description" IS NOT OLD."description"
+  OR NEW."problemType" IS NOT OLD."problemType" OR NEW."category" IS NOT OLD."category"
+  OR NEW."difficulty" IS NOT OLD."difficulty" OR NEW."objectiveItems" IS NOT OLD."objectiveItems"
+BEGIN
+  UPDATE "ProblemLearningLabel" SET "stale" = 1, "revision" = "revision" + 1 WHERE "problemId" = NEW."id";
+END;
+
+-- Existing exams without a row remain open to all students. Never infer
+-- "all" from an empty roster: account removal may delete the last member.
+CREATE TABLE "ExamAudience" (
+    "examId" INTEGER NOT NULL PRIMARY KEY,
+    "restricted" BOOLEAN NOT NULL DEFAULT true,
+    "revision" INTEGER NOT NULL DEFAULT 1,
+    CONSTRAINT "ExamAudience_examId_fkey" FOREIGN KEY ("examId") REFERENCES "Exam" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE "ExamAudienceMember" (
+    "examId" INTEGER NOT NULL,
+    "studentId" INTEGER NOT NULL,
+    PRIMARY KEY ("examId", "studentId"),
+    CONSTRAINT "ExamAudienceMember_examId_fkey" FOREIGN KEY ("examId") REFERENCES "ExamAudience" ("examId") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "ExamAudienceMember_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE INDEX "ExamAudienceMember_studentId_examId_idx" ON "ExamAudienceMember"("studentId", "examId");
+
+-- 独立客观题任务，既不产生 Submission，也不参加考试和奖励结算。
+CREATE TABLE "ObjectivePractice" (
+  "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "createdById" INTEGER,
+  "createdByName" TEXT NOT NULL,
+  "title" TEXT NOT NULL,
+  "note" TEXT NOT NULL DEFAULT '',
+  "mode" TEXT NOT NULL CHECK ("mode" IN ('review', 'quiz')),
+  "itemCount" INTEGER NOT NULL CHECK ("itemCount" BETWEEN 1 AND 100),
+  "totalScore" INTEGER NOT NULL CHECK ("totalScore" > 0),
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "dueAt" DATETIME,
+  "requestId" TEXT NOT NULL,
+  "requestHash" TEXT NOT NULL,
+  FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+CREATE INDEX "ObjectivePractice_creator_idx" ON "ObjectivePractice"("createdById", "id");
+
+-- 题目版本在下发时冻结，学生接口只选出公开题面和本人的逐题结果。
+CREATE TABLE "ObjectivePracticeItem" (
+  "practiceId" INTEGER NOT NULL,
+  "position" INTEGER NOT NULL CHECK ("position" BETWEEN 1 AND 100),
+  "problemId" INTEGER,
+  "problemTitle" TEXT NOT NULL,
+  "itemNumber" INTEGER NOT NULL,
+  "sourceSubmissionId" INTEGER,
+  "sourceCaseIndex" INTEGER,
+  "fingerprint" TEXT NOT NULL,
+  "snapshotObjectiveItem" TEXT NOT NULL,
+  PRIMARY KEY ("practiceId", "position"),
+  FOREIGN KEY ("practiceId") REFERENCES "ObjectivePractice"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY ("problemId") REFERENCES "Problem"("id") ON DELETE SET NULL ON UPDATE CASCADE,
+  FOREIGN KEY ("sourceSubmissionId") REFERENCES "Submission"("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+CREATE INDEX "ObjectivePracticeItem_problem_idx" ON "ObjectivePracticeItem"("problemId");
+CREATE INDEX "ObjectivePracticeItem_source_idx" ON "ObjectivePracticeItem"("sourceSubmissionId");
+
+CREATE TABLE "ObjectivePracticeRecipient" (
+  "practiceId" INTEGER NOT NULL,
+  "studentId" INTEGER NOT NULL,
+  "attemptCount" INTEGER NOT NULL DEFAULT 0,
+  "correctCount" INTEGER NOT NULL DEFAULT 0,
+  "score" INTEGER NOT NULL DEFAULT 0,
+  "lastSubmittedAt" DATETIME,
+  "completedAt" DATETIME,
+  PRIMARY KEY ("practiceId", "studentId"),
+  FOREIGN KEY ("practiceId") REFERENCES "ObjectivePractice"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY ("studentId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE INDEX "ObjectivePracticeRecipient_student_idx" ON "ObjectivePracticeRecipient"("studentId", "completedAt", "practiceId");
+
+CREATE TABLE "ObjectivePracticeAttempt" (
+  "practiceId" INTEGER NOT NULL,
+  "studentId" INTEGER NOT NULL,
+  "attemptNumber" INTEGER NOT NULL CHECK ("attemptNumber" > 0),
+  "requestId" TEXT NOT NULL,
+  "answers" TEXT NOT NULL,
+  "correct" TEXT NOT NULL,
+  "correctCount" INTEGER NOT NULL,
+  "score" INTEGER NOT NULL,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("practiceId", "studentId", "attemptNumber"),
+  FOREIGN KEY ("practiceId", "studentId") REFERENCES "ObjectivePracticeRecipient"("practiceId", "studentId") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE UNIQUE INDEX "ObjectivePractice_requestId_key" ON "ObjectivePractice"("requestId");
+CREATE UNIQUE INDEX "ObjectivePracticeItem_practiceId_fingerprint_key" ON "ObjectivePracticeItem"("practiceId","fingerprint");
+CREATE UNIQUE INDEX "ObjectivePracticeAttempt_practiceId_studentId_requestId_key" ON "ObjectivePracticeAttempt"("practiceId","studentId","requestId");
+
+-- Each note belongs to one exact attempt. A student can read only their own reflection.
+CREATE TABLE "LearningObservation" (
+  "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "studentId" INTEGER NOT NULL REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "authorId" INTEGER NOT NULL REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "submissionId" INTEGER NOT NULL REFERENCES "Submission"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+  "itemNumber" INTEGER NOT NULL DEFAULT 0 CHECK ("itemNumber" >= 0),
+  "kind" TEXT NOT NULL CHECK ("kind" IN ('reflection','diagnosis')),
+  "reason" TEXT NOT NULL,
+  "note" TEXT NOT NULL DEFAULT '',
+  "updatedAt" BIGINT NOT NULL
+);
+CREATE INDEX "LearningObservation_student_idx" ON "LearningObservation"("studentId", "submissionId", "itemNumber");
+CREATE UNIQUE INDEX "LearningObservation_submissionId_itemNumber_authorId_kind_key" ON "LearningObservation"("submissionId","itemNumber","authorId","kind");
 
 PRAGMA foreign_keys=ON;

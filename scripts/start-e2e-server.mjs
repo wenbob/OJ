@@ -38,6 +38,7 @@ Object.assign(environment, {
   JUDGE_MAX_QUEUE_SIZE: "5",
   JUDGE_MODE: "docker",
   JUDGE_QUEUE_WAIT_TIMEOUT_MS: "5000",
+  LOCAL_SESSION_NAMESPACE: "",
   NEXT_DIST_DIR: ".next-e2e",
   NODE_ENV: "development",
   OJ_LISTEN_HOST: "127.0.0.1",

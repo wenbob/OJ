@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = {
@@ -7,7 +8,7 @@ type RouteContext = {
 };
 
 export async function GET(request: NextRequest, context: RouteContext) {
-  const auth = await requireApiUser(request);
+  const auth = await requireApiUser(request, "student");
   if (auth.response) return auth.response;
 
   const { id } = await context.params;
@@ -17,7 +18,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   }
 
   const exam = await prisma.exam.findUnique({
-    where: { id: examId },
+    where: { id: examId, ...studentExamAccess(auth.user.id) },
     include: {
       problems: {
         select: {

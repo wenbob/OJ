@@ -6,6 +6,7 @@ import { readPaginationFromObject, buildPaginationMeta } from "@/lib/pagination"
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { audienceSummary } from "@/lib/examAudience";
 import {
   getExamAccessWhere,
   getStaffBasePath,
@@ -28,6 +29,7 @@ export async function StaffExamsPage({ role, searchParams }: { role: StaffRole }
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     skip, take: pageSize,
     include: {
+      audience: audienceSummary,
       createdBy: { select: { role: true, username: true } },
       _count: { select: { problems: true, records: true, submissions: true, aiConversations: true, archiveAudits: true } },
       archiveAudits: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,

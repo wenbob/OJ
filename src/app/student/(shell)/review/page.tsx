@@ -90,6 +90,12 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                   优先处理待攻克
                   <ArrowRight size={16} />
                 </Link>
+                <Link className="btn btn-secondary" href="/student/learning">
+                  我的做题档案
+                </Link>
+                <Link className="btn btn-secondary" href="/student/objective-practice">
+                  客观题复习与小测
+                </Link>
                 <Link className="btn btn-secondary" href="/student/problems">
                   <BookOpenCheck size={17} />
                   继续挑战新题

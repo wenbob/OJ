@@ -103,7 +103,7 @@ test("critical student, exam, AI, Judge, and administrator boundaries", async ({
     );
     await expect(
       teacherIncompleteRow.getByRole("link", { name: "进入做题" }),
-    ).toHaveAttribute("href", "/teacher/practice/problems/101");
+    ).toHaveAttribute("href", "/teacher/practice/problems/101?returnTo=" + encodeURIComponent("/teacher/practice?problemType=programming&pageSize=50"));
     await teacherContext.close();
   });
 
@@ -355,7 +355,7 @@ test("critical student, exam, AI, Judge, and administrator boundaries", async ({
     await expectHoverBackground(adminIncompleteRow, incompleteHoverBackground);
     await expect(
       adminIncompleteRow.getByRole("link", { name: "进入做题" }),
-    ).toHaveAttribute("href", "/admin/practice/problems/101");
+    ).toHaveAttribute("href", "/admin/practice/problems/101?returnTo=" + encodeURIComponent("/admin/practice?problemType=programming&pageSize=50"));
 
     await adminPage.goto("/admin/exams/201/practice");
     const adminExamProblem = adminPage

@@ -9,12 +9,22 @@
 
 面向 C++ 入门教学、课后练习和固定小班考试的在线评测平台。学生可以编写 C++17 代码、完成选择判断题、查看反馈；老师可以组卷、跟进学情并下发个性化练习；管理员负责题库、账号和教学策略。
 
-[访问平台](https://botcode.work) · [交互式架构图](https://wenbob.github.io/OJ/architecture/) · [快速开始](#快速开始) · [功能与角色](#功能与角色) · [AI 辅导](#ai-辅导) · [开发者导航](#开发者导航) · [部署与限制](#部署与限制)
+[访问平台](https://botcode.work) · [版本说明](CHANGELOG.md) · [学情看板指南](docs/learning-archive-2026-12-13.md) · [交互式架构图](https://wenbob.github.io/OJ/architecture/) · [快速开始](#快速开始) · [功能与角色](#功能与角色) · [AI 辅导](#ai-辅导) · [开发者导航](#开发者导航) · [部署与限制](#部署与限制)
 
 同步仓库：[wenbob/OJ](https://github.com/wenbob/OJ) · [wenbob/2026-OJC](https://github.com/wenbob/2026-OJC)。两者维护同一套项目，任选一个克隆即可。
 
 > [!IMPORTANT]
 > 当前架构面向低并发、单实例教学，不提供高并发竞赛容量承诺。正式使用必须启用 Docker Judge、HTTPS、强随机会话密钥和数据库备份。本文中的演示账号仅由本地初始化创建，不是线上体验账号。
+
+## 近期版本
+
+| 上线版本 | 教学场景 | 操作入口 |
+| --- | --- | --- |
+| `v2026.12.13` | 找回学生以前做错、后来改对的题，按阶段安排复习并跟进效果 | 学情看板 → 学生详情 → 做题档案 → 个性化训练 |
+
+**找错题时**，用「题目级别」限定题目，用「做题时的阶段」限定学生当时的学习阶段。两个条件可以组合。原有的「学情概览」仍以编程提交为主，跨题型的历史记录请到「做题档案」查询。
+
+[查看各版改动、迁移和测试结果](CHANGELOG.md) · [查看选题、下发与跟踪示例](docs/learning-archive-2026-12-13.md)
 
 ## 功能与角色
 
@@ -27,7 +37,7 @@
 | 天梯与段位 | 学生首页突出刷题入口、个人战绩和前三名；三端共用八档徽章。管理员可加分、扣分、设定总分及修改段位门槛，调分理由与历史仅管理员可见；见 [积分管理说明](docs/ladder-management-2026-10-02.md) |
 | 正式考试 | 同题型组卷、发布快照、倒计时、交卷与计分、防误后退、误交卷恢复、归档保护和个人历史考试 |
 | AI 辅导 | 理解题目、下一步提示、代码检查、自由追问，以及独立授权的选择判断解析 |
-| 教师跟进 | 编程学情、持续卡题与最近失败、推荐练习、批量作业、每名学生的个性化题单 |
+| 教师跟进 | 编程概览、[跨阶段做题档案和定向复习](docs/learning-archive-2026-12-13.md)、代码对照、批量作业、客观小测、指定学生考试和效果跟踪 |
 | 后台管理 | Markdown 导入、题目分类与排序、软下架、用户权限、AI 配置、站点标题图标和备案页脚 |
 | 问题反馈 | 学生与老师提交文字和截图、查看自己的反馈；管理员统一处理和回复 |
 | 全站公告 | 管理员发布文字通知；学生和老师普通页面弹窗确认、账号级已读同步、历史公告回看，考试期间暂停提醒 |
@@ -143,7 +153,8 @@ npm run dev -- --hostname 127.0.0.1
 2. 退出后以 `student1` 登录，在“日常刷题”打开“A+B 问题”，编写代码，先运行样例再正式提交。
 3. 看到“通过了”（Accepted）后，查看提交详情与天梯，确认做题、评测、记录和计分相互贯通。
 4. 以管理员或老师创建并发布一场考试，再以学生身份开始、提交、交卷并查看结果。
-5. 在学情页面查看编程提交，给学生下发专项练习，再从学生的专项入口完成它。
+5. 在「学情看板」打开该学生的「做题档案」，查看刚才的作答轨迹。选入编程题后，从「个性化训练」下发专项。
+6. 学生从专项入口重新提交并通过后，老师在「作业与考试跟踪」检查完成进度。
 
 [健康接口](http://127.0.0.1:3000/api/health) 返回 `ok: true`、`database: "ok"` 表示应用和数据库查询正常；它不能代替一次实际 Judge 验证。
 
@@ -218,6 +229,8 @@ AI_CUSTOM_API_KEY=
 | 学生提交脱敏 | [`submissionVisibility.ts`](src/lib/submissionVisibility.ts) |
 | 考试计分与离开保护 | [`examScoring.ts`](src/lib/examScoring.ts)、[`ExamExitGuard.tsx`](src/components/ExamExitGuard.tsx) |
 | 学情与专项练习 | [`learningAnalytics.ts`](src/lib/learningAnalytics.ts)、[`learningAssignments.ts`](src/lib/learningAssignments.ts) |
+| 档案、选题与跟踪 | [做题档案](src/lib/learningArchive.ts)、[个性化训练](src/lib/learningTraining.ts)、[效果跟踪](src/lib/learningTracking.ts) |
+| 客观题任务与定向考试 | [复习单与小测](src/lib/objectivePractice.ts)、[考试草稿](src/app/api/admin/learning/exam-drafts/route.ts) |
 | 问题反馈与私有截图 | [`feedback.ts`](src/lib/feedback.ts)、[`feedbackUpload.ts`](src/lib/feedbackUpload.ts)、[反馈功能说明](docs/feedback.md) |
 | 数据库与迁移 | [`schema.prisma`](prisma/schema.prisma)、[`migrations/`](prisma/migrations/)、[`init.sql`](prisma/init.sql) |
 | 浏览器测试与运维 | [`e2e/`](e2e/)、[`scripts/`](scripts/)、[`deploy/`](deploy/) |
@@ -234,6 +247,9 @@ AI_CUSTOM_API_KEY=
 | `ExamArchiveAudit` | 考试归档/取消归档动作和操作者身份快照 |
 | `ExamRecordResumeAudit` | 误交卷恢复的操作者、原因与时间 |
 | `LearningAssignment` / `LearningAssignmentProblem` | 专项练习、题目快照与完成进度 |
+| `StudentLearningStage` / `ProblemLearningLabel` / `LearningObservation` | 学习阶段、题目标签和错因记录 |
+| `ObjectivePractice` / `ObjectivePracticeItem` / `ObjectivePracticeRecipient` / `ObjectivePracticeAttempt` | 客观题任务、小题、接收人及作答 |
+| `ExamAudience` / `ExamAudienceMember` | 定向考试范围及名单 |
 | `LearningInsightSnapshot` | 按学生与周期缓存的学情摘要 |
 | `AiConversation` / `AiConversationTurn` | 学生可见 AI 对话、幂等标识与调用统计 |
 | `ObjectiveAiExplanation` | 跨角色共享的逐小题解析缓存 |
@@ -260,7 +276,8 @@ AI_CUSTOM_API_KEY=
 | 学生 AI | `POST /api/ai/problem-assist`、`POST /api/problems/[id]/objective-explanation` |
 | 学生考试 | `/api/exams/*`，包括开始、答题、交卷和超时结算 |
 | 题目、用户与考试管理 | `/api/admin/problems/*`、`/api/admin/users/*`、`/api/admin/exams/*` |
-| 学情与专项练习 | `/api/admin/learning/*` |
+| 学情、专项、客观任务与定向组卷 | `/api/admin/learning/*` |
+| 做题档案与学生客观题任务 | `/api/learning-archive`、`/api/objective-practice`、`/api/objective-practice/[id]` |
 | 提交与 AI 审阅 | `/api/admin/submissions/*`、`/api/admin/exam-submissions/*`、`/api/admin/ai-usage/*` |
 | 设置与模型发现 | `GET /api/admin/settings`、`PUT /api/admin/settings`、`POST /api/admin/ai-provider/models` |
 | 问题反馈 | `/api/feedback`、`/api/feedback/[id]`、私有附件子接口；仅提交人和管理员可读 |

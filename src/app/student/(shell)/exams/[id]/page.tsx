@@ -5,6 +5,7 @@ import { ChevronRight, Timer } from "lucide-react";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import { StartExamButton } from "@/components/StartExamButton";
 import { requirePageUser } from "@/lib/auth";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { UiBadge } from "@/components/UiBadge";
 
@@ -19,7 +20,7 @@ export default async function StudentExamDetailPage({ params }: PageProps) {
   if (!Number.isInteger(examId)) notFound();
 
   const exam = await prisma.exam.findUnique({
-    where: { id: examId },
+    where: { id: examId, ...studentExamAccess(user.id) },
     include: {
       records: {
         where: { userId: user.id },

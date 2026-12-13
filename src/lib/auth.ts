@@ -36,7 +36,11 @@ type SessionClaims = CurrentUser & {
   sessionVersion?: number;
 };
 
-export const SESSION_COOKIE = "oj_session";
+// Cookies are shared across ports. Allow a separate login for a parallel local checkout.
+export const SESSION_COOKIE =
+  process.env.NODE_ENV === "development" && process.env.LOCAL_SESSION_NAMESPACE === "learning"
+    ? "oj_learning_session"
+    : "oj_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 const SESSION_MAX_AGE_MS = SESSION_MAX_AGE_SECONDS * 1000;
 

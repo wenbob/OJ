@@ -17,6 +17,7 @@ import { POST } from "./route";
 const mocks = vi.hoisted(() => ({
   getCooldown: vi.fn(),
   getDetail: vi.fn(),
+  history: vi.fn(),
   requestInsight: vi.fn(),
 }));
 
@@ -36,6 +37,8 @@ vi.mock("@/lib/auth", () => ({
     response: null,
   })),
 }));
+
+vi.mock("@/lib/teacherHistoryInsight", () => ({ getTeacherHistoryCategories: mocks.history }));
 
 vi.mock("@/lib/teacherLearning", () => ({
   getTeacherLearningStudentDetail: mocks.getDetail,
@@ -113,6 +116,7 @@ describe("POST /api/admin/learning/insight", () => {
     clearTeacherInsightRateLimits();
     mocks.getCooldown.mockResolvedValue(13);
     mocks.getDetail.mockResolvedValue(detail);
+    mocks.history.mockResolvedValue(undefined);
     mocks.requestInsight.mockImplementation(
       async (
         _prompt: string,
@@ -162,6 +166,33 @@ describe("POST /api/admin/learning/insight", () => {
     expect(body.aiSummary).toBe("缓存摘要");
     expect(mocks.getCooldown).not.toHaveBeenCalled();
     expect(requestTeacherLearningInsight).not.toHaveBeenCalled();
+  });
+
+  it("uses server aggregates and invalidates stale cached summaries when history changes", async () => {
+    mocks.history.mockResolvedValueOnce([{
+      category: "语法", type: "objective", wrong: 4, relapse: 1, repeated: 2, blank: 3,
+      diagnoses: [{ reason: "审题", count: 2 }],
+    }]);
+    vi.mocked(prisma.learningInsightSnapshot.findUnique).mockResolvedValue({
+      inputHash: hashTeacherInsightInput(createTeacherInsightInput({ analytics }), createAiProviderFingerprint(providerConfig)),
+      summary: "旧摘要",
+    } as never);
+    const response = await POST(request({ studentId: 7, window: "30d", history: "无效的客户端数据" }) as never);
+    expect((await response.json()).cached).toBe(false);
+    expect(mocks.history).toHaveBeenCalledWith(7, "30d");
+    const prompt = mocks.requestInsight.mock.calls[0][0] as string;
+    expect(prompt).toContain("客观小题，语法，曾经做错 4 题，通过后又错 1 题，同期错至少 3 次 2 题，漏答 3 题，教师确认错因 审题 2 次");
+    expect(prompt).not.toContain("无效的客户端数据");
+  });
+
+  it("can still generate the original programming summary if the optional query fails", async () => {
+    mocks.history.mockRejectedValueOnce(new Error("private database failure"));
+    const response = await POST(request({ studentId: 7, window: "30d" }) as never);
+    expect(response.status).toBe(200);
+    const prompt = mocks.requestInsight.mock.calls[0][0] as string;
+    expect(prompt).toContain("逻辑判断需加强");
+    expect(prompt).not.toContain("private database failure");
+    expect(prompt).not.toContain("错题档案");
   });
 
   it("keeps rule data available when DeepSeek fails", async () => {

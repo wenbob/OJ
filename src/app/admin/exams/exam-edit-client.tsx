@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import type { ProblemType } from "@/lib/objectiveProblem";
 import { ExamFormClient } from "./exam-form-client";
+import type { ExamRoster } from "./exam-audience-picker";
 
 type ExamProblemItem = {
   id: number;
@@ -31,6 +32,7 @@ type ExamValue = {
   status: string;
   examType: ProblemType;
   aiEnabled: boolean;
+  roster: ExamRoster;
   problems: ExamProblemItem[];
 };
 
@@ -307,6 +309,7 @@ export function ExamEditClient({
     <div className="grid gap-6">
       <ExamFormClient
         basePath={basePath}
+        initialRoster={exam.roster}
         initialValue={{
           id: exam.id,
           title: exam.title,

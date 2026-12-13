@@ -20,6 +20,14 @@ model User {
   learningAssignments              LearningAssignment[]      @relation("LearningAssignmentStudent")
   createdLearningAssignments       LearningAssignment[]      @relation("LearningAssignmentCreator")
   createdExams                     Exam[]                    @relation("ExamCreator")
+  examMemberships                  ExamAudienceMember[]
+  learningStages                   StudentLearningStage[] @relation("StageStudent")
+  createdLearningStages            StudentLearningStage[] @relation("StageAuthor")
+  createdLearningLabels            ProblemLearningLabel[]
+  studentObservations              LearningObservation[] @relation("ObservationStudent")
+  writtenObservations              LearningObservation[] @relation("ObservationAuthor")
+  createdObjectivePractices        ObjectivePractice[]
+  objectivePracticeRecipients      ObjectivePracticeRecipient[]
   examRecordResumeAudits           ExamRecordResumeAudit[]   @relation("ExamRecordResumeOperator")
   examArchiveAudits                ExamArchiveAudit[]        @relation("ExamArchiveOperator")
   learningInsightSnapshots         LearningInsightSnapshot[]
@@ -217,6 +225,8 @@ model Problem {
   createdAt                  DateTime                    @default(now())
   updatedAt                  DateTime                    @updatedAt
   testCases                  TestCase[]
+  learningLabels             ProblemLearningLabel[]
+  objectivePracticeItems     ObjectivePracticeItem[]
   submissions                Submission[]
   examProblems               ExamProblem[]
   learningAssignmentProblems LearningAssignmentProblem[]
@@ -270,6 +280,8 @@ model Submission {
   exam                 Exam?                  @relation(fields: [examId], references: [id], onDelete: SetNull)
   learningAssignment   LearningAssignment?    @relation(fields: [learningAssignmentId], references: [id], onDelete: SetNull)
   caseResults          SubmissionCaseResult[]
+  learningObservations LearningObservation[]
+  practiceItems        ObjectivePracticeItem[]
 
   @@index([userId, createdAt])
   @@index([userId, problemId, createdAt])
@@ -280,6 +292,126 @@ model Submission {
   @@index([submissionType, createdAt])
   @@index([examId, userId, problemId])
   @@index([learningAssignmentId, userId, problemId])
+}
+
+model StudentLearningStage {
+  id          Int     @id @default(autoincrement())
+  studentId   Int
+  level       Int
+  startDate   String
+  endDate     String?
+  createdById Int?
+  updatedAt   BigInt
+  revision    Int     @default(1)
+  student     User    @relation("StageStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  createdBy   User?   @relation("StageAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([studentId, startDate])
+}
+
+model ProblemLearningLabel {
+  problemId   Int
+  itemNumber  Int
+  level       Int?
+  topics      String  @default("[]")
+  createdById Int?
+  updatedAt   BigInt
+  revision    Int     @default(1)
+  stale       Int     @default(0)
+  problem     Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@id([problemId, itemNumber])
+}
+
+model LearningObservation {
+  id           Int        @id @default(autoincrement())
+  studentId    Int
+  authorId     Int
+  submissionId Int
+  itemNumber   Int        @default(0)
+  kind         String
+  reason       String
+  note         String     @default("")
+  updatedAt    BigInt
+  student      User       @relation("ObservationStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  author       User       @relation("ObservationAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, itemNumber, authorId, kind])
+  @@index([studentId, submissionId, itemNumber], map: "LearningObservation_student_idx")
+}
+
+model ObjectivePractice {
+  id            Int                          @id @default(autoincrement())
+  createdById   Int?
+  createdByName String
+  title         String
+  note          String                       @default("")
+  mode          String
+  itemCount     Int
+  totalScore    Int
+  createdAt     DateTime                     @default(now())
+  dueAt         DateTime?
+  requestId     String                       @unique
+  requestHash   String
+  createdBy     User?                        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  items         ObjectivePracticeItem[]
+  recipients    ObjectivePracticeRecipient[]
+
+  @@index([createdById, id], map: "ObjectivePractice_creator_idx")
+}
+
+model ObjectivePracticeItem {
+  practiceId            Int
+  position              Int
+  problemId             Int?
+  problemTitle          String
+  itemNumber            Int
+  sourceSubmissionId    Int?
+  sourceCaseIndex       Int?
+  fingerprint           String
+  snapshotObjectiveItem String
+  practice              ObjectivePractice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  problem               Problem?          @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  sourceSubmission      Submission?       @relation(fields: [sourceSubmissionId], references: [id], onDelete: SetNull)
+
+  @@id([practiceId, position])
+  @@unique([practiceId, fingerprint])
+  @@index([problemId], map: "ObjectivePracticeItem_problem_idx")
+  @@index([sourceSubmissionId], map: "ObjectivePracticeItem_source_idx")
+}
+
+model ObjectivePracticeRecipient {
+  practiceId      Int
+  studentId       Int
+  attemptCount    Int                        @default(0)
+  correctCount    Int                        @default(0)
+  score           Int                        @default(0)
+  lastSubmittedAt DateTime?
+  completedAt     DateTime?
+  practice        ObjectivePractice          @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  student         User                       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  attempts        ObjectivePracticeAttempt[]
+
+  @@id([practiceId, studentId])
+  @@index([studentId, completedAt, practiceId], map: "ObjectivePracticeRecipient_student_idx")
+}
+
+model ObjectivePracticeAttempt {
+  practiceId    Int
+  studentId     Int
+  attemptNumber Int
+  requestId     String
+  answers       String
+  correct       String
+  correctCount  Int
+  score         Int
+  createdAt     DateTime                   @default(now())
+  recipient     ObjectivePracticeRecipient @relation(fields: [practiceId, studentId], references: [practiceId, studentId], onDelete: Cascade)
+
+  @@id([practiceId, studentId, attemptNumber])
+  @@unique([practiceId, studentId, requestId])
 }
 
 model LearningAssignment {
@@ -368,10 +500,29 @@ model Exam {
   records         ExamRecord[]
   aiConversations AiConversation[]
   archiveAudits   ExamArchiveAudit[]
+  audience        ExamAudience?
 
   @@index([examType, status])
   @@index([createdById, createdAt])
   @@index([archivedAt, status, createdAt])
+}
+
+model ExamAudience {
+  examId     Int                  @id
+  restricted Boolean              @default(true)
+  revision   Int                  @default(1)
+  exam       Exam                 @relation(fields: [examId], references: [id], onDelete: Cascade)
+  members    ExamAudienceMember[]
+}
+
+model ExamAudienceMember {
+  examId    Int
+  studentId Int
+  audience  ExamAudience   @relation(fields: [examId], references: [examId], onDelete: Cascade)
+  student   User           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@id([examId, studentId])
+  @@index([studentId, examId])
 }
 
 model ExamArchiveAudit {

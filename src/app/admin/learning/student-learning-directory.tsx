@@ -181,13 +181,13 @@ export function StudentLearningDirectory({
                       <div>
                         <div className="flex flex-wrap gap-1.5">
                           {!row.hasLearningData ? (
-                            <Tag label="尚未形成学情" tone="muted" />
+                            <Tag label="尚无编程学情" tone="muted" />
                           ) : row.issueLabels.length ? (
                             row.issueLabels.slice(0, 2).map((label) => (
                               <Tag key={label} label={label} tone="warn" />
                             ))
                           ) : (
-                            <Tag label="训练状态稳定" tone="good" />
+                            <Tag label="编程训练稳定" tone="good" />
                           )}
                         </div>
                         <p className="mt-2 text-xs font-bold text-ink-600">

@@ -7,6 +7,7 @@ import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import { StartExamButton } from "@/components/StartExamButton";
 import { requirePageUser } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { FilterLink } from "@/components/FilterChip";
 import { StudentExamHistory } from "./exam-history";
@@ -16,7 +17,7 @@ export default async function StudentExamsPage({ searchParams }: { searchParams:
   const query = await searchParams;
   if (query.view === "history") return <StudentExamHistory userId={user.id} query={query} />;
   const exams = await prisma.exam.findMany({
-    where: { status: "published", archivedAt: null },
+    where: { status: "published", archivedAt: null, ...studentExamAccess(user.id) },
     orderBy: { createdAt: "desc" },
     include: {
       records: {

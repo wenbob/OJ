@@ -23,6 +23,7 @@ import {
   validateObjectiveItems,
 } from "@/lib/objectiveProblem";
 import { reserveObjectiveSubmission } from "@/lib/objectiveSubmissionRateLimit";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import {
   PayloadTooLargeError,
@@ -185,7 +186,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     if (examId !== null) {
       const exam = await prisma.exam.findUnique({
-        where: { id: examId },
+        where: { id: examId, ...studentExamAccess(auth.user.id) },
         include: {
           problems: {
             where: { problemId },

@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { UiIcon, type UiIconKind } from "@/components/UiIcon";
 import { requirePageUser } from "@/lib/auth";
 import { getStudentLearningReview } from "@/lib/learningReview";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { findRankingByUserId, getRankTierProgress, getStudentRankings, type StudentRankingEntry } from "@/lib/ranking";
 import { getPublicSettings } from "@/lib/settings";
@@ -39,7 +40,7 @@ export default async function StudentHomePage() {
   const ladderSettings = await getLadderSettingsForRender();
   const [problemCount, examCount, settings, assignmentData, rankings, learningReview, recentSubmissions] = await Promise.all([
     prisma.problem.count({ where: { archivedAt: null } }),
-    prisma.exam.count({ where: { status: "published" } }),
+    prisma.exam.count({ where: { status: "published", archivedAt: null, ...studentExamAccess(user.id) } }),
     getPublicSettings(),
     getStudentHomeAssignments(user.id),
     getStudentRankings(undefined, ladderSettings.tiers),

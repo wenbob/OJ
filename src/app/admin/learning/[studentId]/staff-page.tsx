@@ -1,4 +1,5 @@
 // Shared server page for administrator and teacher shells.
+import { LearningWorkspace } from "@/components/LearningWorkspace";
 import { FilterLink } from "@/components/FilterChip";
 import { UiBadge } from "@/components/UiBadge";
 import { PageHeading } from "@/components/PageHeading";
@@ -18,6 +19,7 @@ import {
   hashTeacherInsightInput,
 } from "@/lib/teacherLearningInsight";
 import { getTeacherLearningStudentDetail } from "@/lib/teacherLearning";
+import { getTeacherHistoryCategories } from "@/lib/teacherHistoryInsight";
 import {
   getStaffBasePath,
   requireStaffPageUser,
@@ -51,23 +53,25 @@ export async function StaffStudentLearningPage({
     "programming",
     detail.problems.map((problem) => problem.category),
   );
-  const insightInput = createTeacherInsightInput({
-    analytics: detail.analytics,
-  });
-  let currentHash: string | null = null;
-  try {
-    const aiProviderConfig = await getEffectiveAiProviderConfig("programming");
-    currentHash = hashTeacherInsightInput(
-      insightInput,
-      createAiProviderFingerprint(aiProviderConfig),
-    );
-  } catch {
-    // Rule-based diagnosis and assignment tools must stay available when the
-    // optional AI provider configuration cannot be read.
-  }
   const snapshot = await prisma.learningInsightSnapshot.findUnique({
     where: { studentId_window: { studentId, window } },
   });
+  let currentHash: string | null = null;
+  if (snapshot) {
+    try {
+      const aiProviderConfig = await getEffectiveAiProviderConfig("programming");
+      const insightInput = createTeacherInsightInput({
+        analytics: detail.analytics,
+        history: await getTeacherHistoryCategories(studentId, window),
+      });
+      currentHash = hashTeacherInsightInput(
+        insightInput,
+        createAiProviderFingerprint(aiProviderConfig),
+      );
+    } catch {
+      // Keep rules and assignments available, but flag unverifiable summaries as stale.
+    }
+  }
   const initialSummary = snapshot?.summary ?? null;
   const initialStale = Boolean(
     snapshot && (currentHash === null || snapshot.inputHash !== currentHash),
@@ -75,7 +79,7 @@ export async function StaffStudentLearningPage({
   const suggestedTitle = "课后练习";
 
   return (
-    <>
+    <LearningWorkspace key={studentId} studentId={studentId} username={detail.student.username} basePath={basePath}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link className="inline-flex items-center gap-2 text-sm font-black text-steel" href={`${basePath}/learning?window=${window}`}>
           <ArrowLeft size={16} /> 返回学情看板
@@ -92,11 +96,11 @@ export async function StaffStudentLearningPage({
       <section className="surface overflow-hidden">
         <div className="grid bg-ink-950 text-linen lg:grid-cols-[1fr_auto]">
           <div className="p-6 md:p-8">
-            <p className="arena-kicker text-[#d7a062]">Student Diagnosis</p>
+            <p className="arena-kicker text-[#d7a062]">编程题概览</p>
             <PageHeading kind="learning" className="mt-2">{detail.student.username} 的学情</PageHeading>
             <div className="mt-4 flex flex-wrap gap-2">
               {!detail.analytics.hasLearningData ? (
-                <IssueTag label="尚未形成学情" />
+                <IssueTag label="暂无编程记录" />
               ) : detail.analytics.issueLabels.length ? (
                 detail.analytics.issueLabels.map((label) => <IssueTag key={label} label={label} />)
               ) : (
@@ -117,7 +121,7 @@ export async function StaffStudentLearningPage({
         <section className="surface mt-6 p-7 text-center">
           <Clock3 className="mx-auto text-steel" size={32} />
           <h2 className="mt-3 text-xl font-black">尚未形成学情</h2>
-          <p className="mt-2 text-sm font-semibold text-ink-600">该学生还没有编程题提交。系统不会伪造薄弱分类或推荐结论。</p>
+          <p className="mt-2 text-sm font-semibold text-ink-600">该学生还没有编程题提交。选择题与判断题请查看做题档案。</p>
         </section>
       ) : (
         <div className="mt-6 grid gap-6 xl:grid-cols-2">
@@ -153,6 +157,7 @@ export async function StaffStudentLearningPage({
 
       <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
         <LearningInsightPanel
+          key={`${studentId}-${window}-${snapshot?.inputHash ?? "empty"}-${initialStale}`}
           initialGeneratedAt={snapshot?.generatedAt.toISOString() ?? null}
           initialStale={initialStale}
           initialSummary={initialSummary}
@@ -201,7 +206,7 @@ export async function StaffStudentLearningPage({
           suggestedTitle={suggestedTitle}
         />
       </div>
-      <div className="mt-6">
+      <div className="mt-6" id="assignment-history">
         <AssignmentHistory
           activeProblemIds={detail.activeProblemIds}
           assignments={detail.assignments.map((assignment) => ({
@@ -228,7 +233,7 @@ export async function StaffStudentLearningPage({
           categories={categories}
         />
       </div>
-    </>
+    </LearningWorkspace>
   );
 }
 

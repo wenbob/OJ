@@ -5,6 +5,7 @@ import { CopyCodeButton } from "@/components/CopyCodeButton";
 import { Pagination } from "@/components/Pagination";
 import { StatusBadge } from "@/components/StatusBadge";
 import { requirePageUser } from "@/lib/auth";
+import { studentSubmissionAccess } from "@/lib/examAudience";
 import { formatDate, formatRuntime } from "@/lib/format";
 import {
   buildPaginationMeta,
@@ -23,7 +24,11 @@ export default async function StudentExamSubmissionsPage({
   const query = await searchParams;
   const { page, pageSize, skip } = readPaginationFromObject(query);
   const requestedExamId = Number(Array.isArray(query.examId) ? query.examId[0] : query.examId);
-  const where = { userId: user.id, submissionType: "exam", ...(Number.isInteger(requestedExamId) && requestedExamId > 0 ? { examId: requestedExamId } : {}) };
+  const where = {
+    ...studentSubmissionAccess(user.id),
+    submissionType: "exam",
+    ...(Number.isInteger(requestedExamId) && requestedExamId > 0 ? { examId: requestedExamId } : {}),
+  };
   const [submissions, total] = await Promise.all([
     prisma.submission.findMany({
       where,

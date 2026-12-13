@@ -14,6 +14,7 @@ import {
 } from "@/lib/teacherLearningInsight";
 import { reserveTeacherInsight } from "@/lib/teacherInsightRateLimit";
 import { getTeacherLearningStudentDetail } from "@/lib/teacherLearning";
+import { getTeacherHistoryCategories } from "@/lib/teacherHistoryInsight";
 import {
   PayloadTooLargeError,
   REQUEST_LIMITS,
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
   if (!detail) return NextResponse.json({ error: "学生不存在" }, { status: 404 });
   const input = createTeacherInsightInput({
     analytics: detail.analytics,
+    history: await getTeacherHistoryCategories(studentId, window).catch(() => undefined),
   });
   const existing = await prisma.learningInsightSnapshot.findUnique({
     where: { studentId_window: { studentId, window } },

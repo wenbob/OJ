@@ -1,0 +1,7 @@
+# Preserve the line endings of applied Prisma migrations.
+prisma/migrations/0025_learning_labels/migration.sql text eol=lf
+prisma/migrations/0026_exam_audience/migration.sql text eol=lf
+prisma/migrations/0027_objective_practice/migration.sql text eol=lf
+prisma/migrations/0028_learning_evidence/migration.sql text eol=lf
+prisma/migrations/20261013110000_personal_review/migration.sql -text whitespace=cr-at-eol
+prisma/migrations/20261013120000_problem_quality/migration.sql -text whitespace=cr-at-eol

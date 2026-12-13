@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { audienceForUpdate, ExamAudienceError, validatePublishAudience } from "@/lib/examAudience";
 import {
   getObjectiveTotalScore,
   parseObjectiveItems,
@@ -30,6 +31,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       const existingExam = await tx.exam.findFirst({
         where: getExamAccessWhere(auth.user, examId),
         include: {
+          audience: audienceForUpdate,
           problems: {
             include: {
               problem: {
@@ -58,6 +60,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
       if (!existingExam.title.trim()) {
         throw new ExamPublishError(400, "考试标题不能为空");
       }
+      const revision = request.nextUrl.searchParams.get("audienceRevision");
+      if (revision !== null && revision !== String(existingExam.audience?.revision ?? 0)) {
+        throw new ExamPublishError(409, "考试范围已变化，请刷新后确认名单再发布");
+      }
+      await validatePublishAudience(tx, existingExam.audience);
       if (!existingExam.durationMin || existingExam.durationMin <= 0) {
         throw new ExamPublishError(400, "考试时长必须大于 0 分钟");
       }
@@ -119,7 +126,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     });
     return NextResponse.json({ exam });
   } catch (error) {
-    if (error instanceof ExamPublishError) {
+    if (error instanceof ExamPublishError || error instanceof ExamAudienceError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     console.error("[EXAM_PUBLISH_ERROR]", {

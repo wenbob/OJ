@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { audienceSummary, ExamAudienceError, readExamAudience, saveExamAudience } from "@/lib/examAudience";
 import { isProblemType } from "@/lib/objectiveProblem";
 import { prisma } from "@/lib/prisma";
 import {
@@ -54,6 +55,7 @@ export async function GET(request: NextRequest) {
     where: { ...getExamAccessWhere(auth.user), archivedAt: request.nextUrl.searchParams.get("view") === "archived" ? { not: null } : null },
     orderBy: { createdAt: "desc" },
     include: {
+      audience: audienceSummary,
       createdBy: { select: { id: true, role: true, username: true } },
       _count: { select: { problems: true, records: true } },
     },
@@ -85,17 +87,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const exam = await prisma.exam.create({
-    data: {
-      title: payload.title,
-      description: payload.description || null,
-      durationMin: payload.durationMin,
-      status: payload.status,
-      examType: payload.examType,
-      aiEnabled: payload.aiEnabled,
-      createdById: auth.user.id,
-    },
-  });
-
-  return NextResponse.json({ exam }, { status: 201 });
+  const data = {
+    title: payload.title,
+    description: payload.description || null,
+    durationMin: payload.durationMin,
+    status: payload.status,
+    examType: payload.examType,
+    aiEnabled: payload.aiEnabled,
+    createdById: auth.user.id,
+  };
+  try {
+    const audience = readExamAudience(body);
+    const exam = audience?.restricted
+      ? await prisma.$transaction(async (tx) => {
+          const draft = await tx.exam.create({ data });
+          await saveExamAudience(tx, draft.id, null, audience);
+          return draft;
+        })
+      : await prisma.exam.create({ data });
+    return NextResponse.json({ exam }, { status: 201 });
+  } catch (error) {
+    if (error instanceof ExamAudienceError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    return NextResponse.json({ error: "创建考试失败，请稍后重试" }, { status: 500 });
+  }
 }

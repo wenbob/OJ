@@ -45,6 +45,21 @@ describe("teacher learning insight", () => {
     expect(prompt).not.toContain("最大值");
   });
 
+  it("does not place unrecognized status text or freeform diagnoses in the prompt", () => {
+    const prompt = buildTeacherInsightPrompt({
+      ...input,
+      statusCounts: { "Wrong Answer": 4, "错误在第 7 行，代码或测试内容": 2 },
+      history: [{
+        category: "循环", type: "programming", wrong: 1, relapse: 1, repeated: 0, blank: 0,
+        diagnoses: [{ reason: "学生的自由文本笔记", count: 1 }, { reason: "循环边界", count: 2 }],
+      }],
+    });
+    expect(prompt).toContain("Wrong Answer");
+    expect(prompt).toContain("循环边界 2 次");
+    expect(prompt).not.toContain("错误在第");
+    expect(prompt).not.toContain("自由文本");
+  });
+
   it("reuses a stable hash for identical aggregate input", () => {
     expect(hashTeacherInsightInput(input, "provider-a")).toBe(
       hashTeacherInsightInput(

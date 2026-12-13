@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { finishExamRecord, isExamExpired } from "@/lib/examScoring";
 import { runExamRecordSerialized } from "@/lib/examStartLock";
+import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = {
@@ -21,7 +22,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
   const outcome = await runExamRecordSerialized(auth.user.id, () =>
     prisma.$transaction(async (tx) => {
       const exam = await tx.exam.findUnique({
-        where: { id: examId },
+        where: { id: examId, ...studentExamAccess(auth.user.id) },
         select: {
           durationMin: true,
           archivedAt: true,
