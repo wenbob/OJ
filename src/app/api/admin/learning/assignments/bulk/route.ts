@@ -3,6 +3,7 @@ import {
   BulkLearningAssignmentConflictError,
   BulkLearningAssignmentInvalidProblemError,
   createBulkLearningAssignments,
+  previewBulkAssignments,
   validateBulkLearningAssignmentDraft,
 } from "@/lib/learningAssignments";
 import { prisma } from "@/lib/prisma";
@@ -33,12 +34,24 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    const { action, revision } = body as Record<string, unknown>;
+    if (action === "preview") {
+      const result = await prisma.$transaction((tx) => previewBulkAssignments(tx, validation.data, auth.user.id));
+      return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
+    }
+    // The existing assignment editor sends neither field. A partial confirmation
+    // must never fall through to its direct publication path.
+    const legacy = action === undefined && revision === undefined;
+    if (!legacy && (action !== "publish" || typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))) {
+      return NextResponse.json({ error: "请重新预览题单" }, { status: 400 });
+    }
     const assignments = await prisma.$transaction(
       (tx) =>
         createBulkLearningAssignments({
           createdById: auth.user.id,
           db: tx,
           draft: validation.data,
+          ...(typeof revision === "string" ? { revision } : {}),
         }),
       { maxWait: 5_000, timeout: 30_000 },
     );

@@ -1,5 +1,8 @@
+import { createHmac, randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+
+const previewSecret = process.env.SESSION_SECRET || randomBytes(32);
 
 type DbClient = typeof prisma | Prisma.TransactionClient;
 
@@ -394,22 +397,18 @@ export async function getActiveAssignmentProblemIds(
   return rows.flatMap(({ problemId }) => (problemId === null ? [] : [problemId]));
 }
 
-export async function createBulkLearningAssignments({
-  createdById,
-  db,
-  draft,
-}: {
-  createdById: number;
-  db: Prisma.TransactionClient;
-  draft: BulkLearningAssignmentDraft;
-}) {
+async function checkBulkAssignments(db: Prisma.TransactionClient, draft: BulkLearningAssignmentDraft, createdById: number) {
   const studentIds = draft.assignments.map((assignment) => assignment.studentId);
   const allProblemIds = Array.from(
     new Set(
       draft.assignments.flatMap((assignment) => assignment.problemIds),
     ),
   );
-  const [students, problems, conflictRows] = await Promise.all([
+  const [operator, students, problems, conflictRows] = await Promise.all([
+    db.user.findFirst({
+      where: { id: createdById, role: { in: ["admin", "teacher"] } },
+      select: { id: true, role: true },
+    }),
     db.user.findMany({
       where: { id: { in: studentIds }, role: "student" },
       select: { id: true, username: true },
@@ -417,6 +416,7 @@ export async function createBulkLearningAssignments({
     db.problem.findMany({
       where: { id: { in: allProblemIds } },
       select: {
+        updatedAt: true,
         archivedAt: true,
         category: true,
         difficulty: true,
@@ -442,6 +442,7 @@ export async function createBulkLearningAssignments({
     }),
   ]);
 
+  if (!operator) throw new Error("账号权限已变化，请重新登录");
   if (students.length !== studentIds.length) {
     throw new Error("部分学生不存在或已不再是学生账号");
   }
@@ -503,6 +504,36 @@ export async function createBulkLearningAssignments({
     throw new BulkLearningAssignmentConflictError(conflicts);
   }
 
+  const preview = draft.assignments.map(({ studentId, problemIds }) => ({
+    studentId, username: studentById.get(studentId)!.username,
+    problems: problemIds.map(problemId => ({ problemId, title: problemById.get(problemId)!.title })),
+  }));
+  const versions = allProblemIds.map(id => [id, problemById.get(id)!.updatedAt]);
+  const revision = createHmac("sha256", previewSecret)
+    .update(JSON.stringify([operator.id, operator.role, draft, preview, versions])).digest("hex");
+  return { studentById, problemById, preview, revision };
+}
+
+export async function previewBulkAssignments(
+  db: Prisma.TransactionClient, draft: BulkLearningAssignmentDraft, createdById: number,
+) {
+  const { preview, revision } = await checkBulkAssignments(db, draft, createdById);
+  return { preview, revision };
+}
+
+export async function createBulkLearningAssignments({
+  createdById, db, draft, revision,
+}: {
+  createdById: number;
+  db: Prisma.TransactionClient;
+  draft: BulkLearningAssignmentDraft;
+  revision?: string;
+}) {
+  const checked = await checkBulkAssignments(db, draft, createdById);
+  if (revision !== undefined && revision !== checked.revision) {
+    throw new Error("下发账号、接收人或题目有变化，请重新预览");
+  }
+  const { studentById, problemById } = checked;
   const createdAssignments: Array<{
     id: number;
     problemCount: number;

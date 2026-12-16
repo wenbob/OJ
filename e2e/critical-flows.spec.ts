@@ -299,9 +299,9 @@ test("critical student, exam, AI, Judge, and administrator boundaries", async ({
     expect(columns.gridColumns).not.toBe("none");
     const problemShare =
       columns.articleWidth / (columns.articleWidth + columns.editorWidth);
-    expect(problemShare).toBeGreaterThan(0.56);
-    expect(problemShare).toBeLessThan(0.6);
-    expect(columns.editorPosition).toBe("sticky");
+    expect(problemShare).toBeCloseTo(0.55, 2);
+    await expect(page.locator(".ws-actions")).toBeInViewport();
+    await expect(page.locator(".ws-exam-top")).toHaveCSS("position", "sticky");
 
     const submitted = await postJson(page, "/api/exams/205/submit");
     expect(submitted.status).toBe(200);

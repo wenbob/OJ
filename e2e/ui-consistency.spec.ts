@@ -93,6 +93,8 @@ async function expectNoOverflow(page: Page) {
 }
 
 async function waitForEditor(page: Page) {
+  const answer = page.getByRole("button", { name: "作答", exact: true });
+  if (await answer.isVisible()) await answer.click();
   await expect(page.getByRole("textbox", { name: "Editor content", exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
@@ -240,6 +242,8 @@ test("review, assignment and staff exam cards retain their context and secondary
       await acceptedCard.getByRole("link", { name: /查看通过代码/ }).click();
       await expect(page).toHaveURL(new RegExp(`/${role}/submissions/${fixture.acceptedSubmissions[role]}$`));
       await page.goto(`/${role}/exams/${fixture.examId}/practice`);
+      await expect(page.getByRole("separator", { name: "调整题面宽度" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "作答", exact: true })).toBeHidden();
       await waitForEditor(page);
       await expectNoOverflow(page);
       await capture(page, `${role}-exam-practice`);

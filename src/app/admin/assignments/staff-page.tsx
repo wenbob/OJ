@@ -98,6 +98,8 @@ export async function StaffAssignmentsPage({ role }: { role: StaffRole }) {
 
       <div className="mt-6">
         <AssignmentPublishingWorkspace
+          key={role + "-" + user.id}
+          operator={role + "-" + user.id}
           basePath={basePath}
           categories={categories}
           students={students}

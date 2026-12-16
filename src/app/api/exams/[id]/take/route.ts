@@ -35,6 +35,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
         select: {
           id: true,
           problemId: true,
+          snapshotObjectiveItems: true,
+          snapshotTitle: true,
+          snapshotProblemType: true,
           order: true,
           score: true,
           problem: {
@@ -115,18 +118,20 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   const publicExam = {
     ...exam,
-    problems: exam.problems.map((examProblem) => ({
-      ...examProblem,
-      problem: {
-        ...examProblem.problem,
-        objectiveItems:
-          examProblem.problem.problemType === "objective"
-            ? getPublicObjectiveItems(
-                parseObjectiveItems(examProblem.problem.objectiveItems),
-              )
+    problems: exam.problems.map(({ snapshotTitle, snapshotObjectiveItems, snapshotProblemType, ...group }) => {
+      const problemType = snapshotProblemType ?? group.problem.problemType;
+      return {
+        ...group,
+        problem: {
+          ...group.problem,
+          title: snapshotTitle ?? group.problem.title,
+          problemType,
+          objectiveItems: problemType === "objective"
+            ? getPublicObjectiveItems(parseObjectiveItems(snapshotObjectiveItems ?? group.problem.objectiveItems))
             : [],
-      },
-    })),
+        },
+      };
+    }),
   };
 
   return NextResponse.json({ exam: publicExam, submissions });

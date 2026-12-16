@@ -551,10 +551,21 @@ model ExamRecord {
   exam               Exam                    @relation(fields: [examId], references: [id], onDelete: Cascade)
   user               User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
   resumeAudits       ExamRecordResumeAudit[]
+  objectiveAnswers   ObjectiveExamAnswer[]
 
   @@unique([examId, userId])
   @@index([userId, status])
   @@index([examId, status])
+}
+
+model ObjectiveExamAnswer {
+  examRecordId Int
+  problemId    Int
+  code         String
+  savedAt      DateTime
+  examRecord   ExamRecord @relation(fields: [examRecordId], references: [id], onDelete: Cascade)
+
+  @@id([examRecordId, problemId])
 }
 
 model ExamRecordResumeAudit {

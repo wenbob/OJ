@@ -12,6 +12,7 @@ import {
 } from "@/components/StaffObjectiveAiExplanation";
 
 import { ProblemSamples } from "@/components/ProblemSamples";
+import { ProblemWorkspace } from "@/components/ProblemWorkspace";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import { requirePageUser } from "@/lib/auth";
 import { getAiCooldownSeconds } from "@/lib/aiRuntimeSettings";
@@ -21,6 +22,7 @@ import {
   normalizeProblemType,
   parseObjectiveItems,
 } from "@/lib/objectiveProblem";
+import { getNextAssignmentProblemHref, getNextLibraryProblemHref } from "@/lib/nextProblem";
 import { prisma } from "@/lib/prisma";
 import { boolSetting, getDefaultCppTemplate, getSetting } from "@/lib/settings";
 import { getStudentObjectiveAiDisplayState } from "@/lib/studentObjectiveAi";
@@ -105,13 +107,25 @@ export default async function StudentProblemDetailPage({
               studentId: user.id,
               problems: { some: { problemId } },
             },
-            select: { id: true, status: true, title: true },
+            select: {
+              id: true, status: true, title: true,
+              problems: {
+                orderBy: [{ order: "asc" }, { id: "asc" }],
+                select: {
+                  problemId: true, completedAt: true,
+                  problem: { select: { archivedAt: true, problemType: true } },
+                },
+              },
+            },
           })
         : Promise.resolve(null),
     ]);
 
   if (!problem || problem.archivedAt) notFound();
   const problemType = normalizeProblemType(problem.problemType);
+  const nextProblemHref = assignmentValue !== undefined
+    ? getNextAssignmentProblemHref(assignment, problem.id)
+    : await getNextLibraryProblemHref(user, problem, returnTo);
   const objectiveItems =
     problemType === "objective"
       ? getPublicObjectiveItems(parseObjectiveItems(problem.objectiveItems))
@@ -166,7 +180,7 @@ export default async function StudentProblemDetailPage({
         problemId={problem.id}
         requestPath={`/api/problems/${problem.id}/objective-explanation`}
       >
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(520px,44%)]">
+      <ProblemWorkspace accountId={user.id} role={user.role} problemId={problem.id}>
         <article className="surface min-w-0 p-5 md:p-6">
           <div className="flex flex-wrap items-center gap-3">
             <PageHeading kind="problem" className="break-words">{problem.title}</PageHeading>
@@ -207,6 +221,8 @@ export default async function StudentProblemDetailPage({
             <ObjectiveAiExplanationPanel />
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3">
               <SubmitForm
+                nextProblemHref={nextProblemHref}
+                objectiveItems={objectiveItems}
                 draftContext={{ userId: user.id, role: user.role, scope: "practice" }}
                 enableRewards
                 defaultCodeTemplate={defaultCodeTemplate}
@@ -228,6 +244,8 @@ export default async function StudentProblemDetailPage({
         ) : (
         <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:self-start">
           <SubmitForm
+            nextProblemHref={nextProblemHref}
+            objectiveItems={objectiveItems}
             draftContext={{ userId: user.id, role: user.role, scope: "practice" }}
             enableRewards
             aiCooldownSeconds={aiCooldownSeconds ?? undefined}
@@ -252,7 +270,7 @@ export default async function StudentProblemDetailPage({
           />
         </aside>
         )}
-      </div>
+      </ProblemWorkspace>
       </ObjectiveAiExplanationProvider>
     </>
   );

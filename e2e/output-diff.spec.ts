@@ -104,6 +104,7 @@ test("missing, multiline, long and truncated sample output stays readable", asyn
   for (const width of [320, 768, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (width < 840) await page.getByRole("button", { name: "结果", exact: true }).click();
     await expect.poll(() => comparison.getByTestId("sample-actual-output").evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   }
   const preview = truncateCppOutput("a".repeat(6000));

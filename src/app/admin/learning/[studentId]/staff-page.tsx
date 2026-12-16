@@ -2,10 +2,11 @@
 import { LearningWorkspace } from "@/components/LearningWorkspace";
 import { FilterLink } from "@/components/FilterChip";
 import { UiBadge } from "@/components/UiBadge";
-import { PageHeading } from "@/components/PageHeading";
+import { Suspense } from "react";
+import { LearningSkeleton } from "../learning-skeleton";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, Clock3, Target } from "lucide-react";
+import { AlertTriangle, Clock3, Target } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   createAiProviderFingerprint,
@@ -40,7 +41,6 @@ export async function StaffStudentLearningPage({
   searchParams,
 }: PageProps & { role: StaffRole }) {
   const user = await requireStaffPageUser(role);
-  const basePath = getStaffBasePath(role);
   const studentId = Number((await params).studentId);
   if (!Number.isInteger(studentId)) notFound();
   const rawWindow = (await searchParams).window;
@@ -48,6 +48,21 @@ export async function StaffStudentLearningPage({
   const window: LearningWindow = isLearningWindow(selectedWindow) ? selectedWindow : "30d";
   const detail = await getTeacherLearningStudentDetail(studentId, window);
   if (!detail) notFound();
+  return (
+    <Suspense key={[role, user.id, studentId, window].join(":")} fallback={<LearningSkeleton />}>
+      <StudentDetail detail={detail} staffId={user.id} role={role} studentId={studentId} window={window} />
+    </Suspense>
+  );
+}
+
+async function StudentDetail({ detail, staffId, role, studentId, window }: {
+  detail: NonNullable<Awaited<ReturnType<typeof getTeacherLearningStudentDetail>>>;
+  staffId: number;
+  role: StaffRole;
+  studentId: number;
+  window: LearningWindow;
+}) {
+  const basePath = getStaffBasePath(role);
   const categories = await getOrderedProblemCategories(
     prisma,
     "programming",
@@ -79,59 +94,50 @@ export async function StaffStudentLearningPage({
   const suggestedTitle = "课后练习";
 
   return (
-    <LearningWorkspace key={studentId} studentId={studentId} username={detail.student.username} basePath={basePath}>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <Link className="inline-flex items-center gap-2 text-sm font-black text-steel" href={`${basePath}/learning?window=${window}`}>
-          <ArrowLeft size={16} /> 返回学情看板
-        </Link>
-        <div className="flex flex-wrap gap-2">
-          {(["7d", "30d", "all"] as const).map((value) => (
-            <FilterLink active={window === value} pendingLabel="正在加载学情" href={`${basePath}/learning/${studentId}?window=${value}`} key={value}>
-              {value === "all" ? "全部" : value === "7d" ? "近 7 天" : "近 30 天"}
-            </FilterLink>
-          ))}
+    <LearningWorkspace key={[role, staffId, studentId].join(":")} staffId={staffId} studentId={studentId} username={detail.student.username} basePath={basePath}>
+      <section className="surface min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-black">编程题概览</h2>
+            {!detail.analytics.hasLearningData ? (
+              <IssueTag label="暂无编程记录" />
+            ) : detail.analytics.issueLabels.length ? (
+              detail.analytics.issueLabels.map((label) => <IssueTag key={label} label={label} />)
+            ) : (
+              <UiBadge tone="success">训练状态稳定</UiBadge>
+            )}
+          </div>
+          <nav className="flex flex-wrap gap-2" aria-label="编程统计周期">
+            {(["7d", "30d", "all"] as const).map((value) => (
+              <FilterLink active={window === value} pendingLabel="正在加载学情" href={basePath + "/learning/" + studentId + "?window=" + value} key={value}>
+                {value === "all" ? "全部" : value === "7d" ? "近 7 天" : "近 30 天"}
+              </FilterLink>
+            ))}
+          </nav>
         </div>
-      </div>
-
-      <section className="surface overflow-hidden">
-        <div className="grid bg-ink-950 text-linen lg:grid-cols-[1fr_auto]">
-          <div className="p-6 md:p-8">
-            <p className="arena-kicker text-[#d7a062]">编程题概览</p>
-            <PageHeading kind="learning" className="mt-2">{detail.student.username} 的学情</PageHeading>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {!detail.analytics.hasLearningData ? (
-                <IssueTag label="暂无编程记录" />
-              ) : detail.analytics.issueLabels.length ? (
-                detail.analytics.issueLabels.map((label) => <IssueTag key={label} label={label} />)
-              ) : (
-                <UiBadge className="border border-emerald-300/30 bg-emerald-300/10 px-3 py-1.5 text-xs font-black text-emerald-200">训练状态稳定</UiBadge>
-              )}
-            </div>
-          </div>
-          <div className="grid min-w-80 grid-cols-2 border-t border-white/10 lg:border-l lg:border-t-0">
-            <HeroStat label="周期提交" value={detail.analytics.summary.submissionCount} />
-            <HeroStat label="周期唯一 AC" value={detail.analytics.summary.uniqueAcceptedInWindow} />
-            <HeroStat label="累计待攻克" value={detail.analytics.summary.pendingProblemCount} />
-            <HeroStat label="失败提交" value={detail.analytics.summary.failedSubmissionCount} />
-          </div>
+        <div className="grid grid-cols-2 rounded-b-xl border-t border-ink-950/10 bg-steel/5 sm:grid-cols-4">
+          <HeroStat label="周期提交" value={detail.analytics.summary.submissionCount} />
+          <HeroStat label="周期唯一 AC" value={detail.analytics.summary.uniqueAcceptedInWindow} />
+          <HeroStat label="累计待攻克" value={detail.analytics.summary.pendingProblemCount} />
+          <HeroStat label="失败提交" value={detail.analytics.summary.failedSubmissionCount} />
         </div>
       </section>
 
       {!detail.analytics.hasLearningData ? (
-        <section className="surface mt-6 p-7 text-center">
+        <section className="surface mt-4 p-7 text-center">
           <Clock3 className="mx-auto text-steel" size={32} />
           <h2 className="mt-3 text-xl font-black">尚未形成学情</h2>
           <p className="mt-2 text-sm font-semibold text-ink-600">该学生还没有编程题提交。选择题与判断题请查看做题档案。</p>
         </section>
       ) : (
-        <div className="mt-6 grid gap-6 xl:grid-cols-2">
+        <div className="mt-4 grid gap-4 xl:grid-cols-2">
           <section className="surface overflow-hidden">
-            <SectionTitle kicker="Stuck Problems" title="持续卡题" />
+            <SectionTitle title="持续卡题" />
             {detail.analytics.stuckProblems.length ? (
               <div className="divide-y divide-ink-950/10">
                 {detail.analytics.stuckProblems.map((problem) => (
                   <Link className="arena-link-card flex items-center justify-between gap-4 p-4" href={`${basePath}/submissions/${problem.latestSubmissionId}`} key={problem.problemId}>
-                    <span><b className="block text-sm text-ink-950">{problem.title}</b><span className="mt-1 block text-xs font-bold text-ink-600">{problem.category} · 最近一次通过后失败 {problem.failedAfterLastAccepted} 次</span></span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]"><b className="block text-sm text-ink-950">{problem.title}</b><span className="mt-1 block text-xs font-bold text-ink-600">{problem.category} · 最近一次通过后失败 {problem.failedAfterLastAccepted} 次</span></span>
                     <AlertTriangle className="text-amber-700" size={18} />
                   </Link>
                 ))}
@@ -140,12 +146,12 @@ export async function StaffStudentLearningPage({
           </section>
 
           <section className="surface overflow-hidden">
-            <SectionTitle kicker="Recent Failures" title="最近失败题" />
+            <SectionTitle title="最近失败题" />
             {detail.analytics.latestFailures.length ? (
               <div className="divide-y divide-ink-950/10">
                 {detail.analytics.latestFailures.slice(0, 6).map((problem) => (
                   <Link className="arena-link-card flex items-center justify-between gap-4 p-4" href={`${basePath}/submissions/${problem.latestSubmissionId}`} key={problem.problemId}>
-                    <span><b className="block text-sm text-ink-950">{problem.title}</b><span className="mt-1 block text-xs font-bold text-ink-600">{problem.category} · {formatDate(problem.latestSubmissionAt)}</span></span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]"><b className="block text-sm text-ink-950">{problem.title}</b><span className="mt-1 block text-xs font-bold text-ink-600">{problem.category} · {formatDate(problem.latestSubmissionAt)}</span></span>
                     <StatusBadge status={problem.latestStatus} />
                   </Link>
                 ))}
@@ -155,7 +161,7 @@ export async function StaffStudentLearningPage({
         </div>
       )}
 
-      <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
+      <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
         <LearningInsightPanel
           key={`${studentId}-${window}-${snapshot?.inputHash ?? "empty"}-${initialStale}`}
           initialGeneratedAt={snapshot?.generatedAt.toISOString() ?? null}
@@ -171,7 +177,6 @@ export async function StaffStudentLearningPage({
               <Target size={18} />
             </span>
             <div>
-              <p className="arena-kicker">Practice Picks</p>
               <h2 className="mt-1 text-xl font-black">推荐练习题</h2>
               <p className="mt-1 text-xs font-bold text-ink-600">
                 在薄弱分类中，优先推荐该生没收到或收到次数较少的题。次数相同时，先选上次下发更早的题。统计包含该生所有保留的专项，包括已归档任务。
@@ -201,8 +206,9 @@ export async function StaffStudentLearningPage({
         </section>
       </div>
 
-      <div className="mt-6">
+      <div className="mt-4">
         <AssignmentBuilder
+          operator={role + "-" + staffId}
           activeProblemIds={detail.activeProblemIds}
           assignmentCounts={detail.assignmentCounts}
           categories={categories}
@@ -211,13 +217,14 @@ export async function StaffStudentLearningPage({
           suggestedTitle={suggestedTitle}
         />
       </div>
-      <div className="mt-6" id="assignment-history">
+      <div className="mt-4" id="assignment-history">
         <AssignmentHistory
+          operator={role + "-" + staffId}
           activeProblemIds={detail.activeProblemIds}
           assignments={detail.assignments.map((assignment) => ({
             completedCount: assignment.progress.completedCount,
             canManage:
-              role === "admin" || assignment.createdById === user.id,
+              role === "admin" || assignment.createdById === staffId,
             createdAt: assignment.createdAt.toISOString(),
             creatorName: assignment.createdBy?.username ?? "原账号已删除",
             dueAt: assignment.dueAt?.toISOString() ?? null,
@@ -246,18 +253,23 @@ export default function AdminStudentLearningPage(props: PageProps) {
   return <StaffStudentLearningPage {...props} role="admin" />;
 }
 
-function SectionTitle({ kicker, title }: { kicker: string; title: string }) {
-  return <div className="border-b border-ink-950/10 p-5"><p className="arena-kicker">{kicker}</p><h2 className="mt-1 text-xl font-black">{title}</h2></div>;
+function SectionTitle({ title }: { title: string }) {
+  return <h2 className="border-b border-ink-950/10 px-4 py-3 text-xl font-black">{title}</h2>;
 }
 
 function HeroStat({ label, value }: { label: string; value: number }) {
-  return <div className="border-b border-r border-white/10 p-5"><p className="data-number text-3xl font-black text-[#f2d28c]">{value}</p><p className="mt-1 text-xs font-bold text-[#d7d0c2]">{label}</p></div>;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-1 px-4 py-2">
+      <p className="text-xs font-bold text-ink-600">{label}</p>
+      <p className="data-number text-xl font-black text-steel">{value}</p>
+    </div>
+  );
 }
 
 function IssueTag({ label }: { label: string }) {
-  return <UiBadge className="border border-amber-300/30 bg-amber-300/10 px-3 py-1.5 text-xs font-black text-amber-200">{label}</UiBadge>;
+  return <UiBadge tone="warning">{label}</UiBadge>;
 }
 
 function formatDate(value: Date) {
-  return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(value);
+  return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(value);
 }

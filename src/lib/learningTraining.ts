@@ -29,7 +29,9 @@ function matchTerms(labels: Set<string>) {
     ),
   );
 }
-type Candidate = Omit<TaskPick, "reason" | "topics"> & {
+type Candidate = Omit<TaskPick, "reason" | "topics" | "lastSent" | "lastResult"> & {
+  lastSent: number | null;
+  lastResult: TaskPick["lastResult"] | null;
   labels: string;
   stem: string;
   errors: number;
@@ -58,20 +60,50 @@ const objectiveKey = (item: Prisma.Sql) => sql`json_array(
 function homeworkHistory(studentId: number, programming: boolean) {
   // Only delivered tasks have rows here. Repeated attempts and previews don't
   // change counts. Keep all dates, even if the teacher filters a single stage.
-  if (programming) return sql`
-    SELECT ap.problemId deliveryKey,count(*) sentCount,max(${timeMs(sql`ap.createdAt`)}) lastSent
-    FROM LearningAssignment a JOIN LearningAssignmentProblem ap ON ap.assignmentId=a.id
-    WHERE a.studentId=${studentId} AND ap.problemId IS NOT NULL GROUP BY ap.problemId`;
-  return sql`
-    SELECT ${objectiveKey(sql`pi.snapshotObjectiveItem`)} deliveryKey,
-      count(*) sentCount,max(${timeMs(sql`op.createdAt`)}) lastSent
-    FROM ObjectivePracticeRecipient r JOIN ObjectivePractice op ON op.id=r.practiceId
-      JOIN ObjectivePracticeItem pi ON pi.practiceId=r.practiceId
-    WHERE r.studentId=${studentId} GROUP BY deliveryKey`;
+  const deliveries = programming
+    ? sql`SELECT ap.problemId deliveryKey,ap.id deliveryId,${timeMs(sql`ap.createdAt`)} sentAt,
+        CASE WHEN ap.completedAt IS NOT NULL THEN 'passed'
+          WHEN EXISTS (SELECT 1 FROM Submission s WHERE s.learningAssignmentId=ap.assignmentId
+            AND s.userId=a.studentId AND s.problemId=ap.problemId) THEN 'incorrect'
+          ELSE 'pending' END result
+      FROM LearningAssignment a JOIN LearningAssignmentProblem ap ON ap.assignmentId=a.id
+      WHERE a.studentId=${studentId} AND ap.problemId IS NOT NULL`
+    : sql`SELECT ${objectiveKey(sql`pi.snapshotObjectiveItem`)} deliveryKey,op.id deliveryId,
+        ${timeMs(sql`op.createdAt`)} sentAt,
+        CASE WHEN t.attemptNumber IS NULL THEN 'pending'
+          WHEN json_extract(t.correct,'$['||(pi.position-1)||']') THEN 'passed' ELSE 'incorrect' END result
+      FROM ObjectivePracticeRecipient r JOIN ObjectivePractice op ON op.id=r.practiceId
+        JOIN ObjectivePracticeItem pi ON pi.practiceId=r.practiceId
+        LEFT JOIN ObjectivePracticeAttempt t ON t.practiceId=r.practiceId AND t.studentId=r.studentId
+          AND t.attemptNumber=r.attemptCount
+      WHERE r.studentId=${studentId}`;
+  // Resolve ties on the delivery id. A completed quiz can still have incorrect
+  // items, so return each item's latest outcome, never the paper's completion.
+  return sql`SELECT deliveryKey,sentCount,sentAt lastSent,result lastResult FROM (
+    SELECT *,count(*) OVER (PARTITION BY deliveryKey) sentCount,
+      row_number() OVER (PARTITION BY deliveryKey ORDER BY sentAt DESC,deliveryId DESC) deliveryRank
+    FROM (${deliveries})
+  ) WHERE deliveryRank=1`;
+}
+
+function omittedKeys(raw: string | null) {
+  if (!raw) return [];
+  const invalid = new ArchiveError("换题范围无效，请重新选择");
+  if (raw.length > 5000) throw invalid;
+  let keys: unknown;
+  try {
+    keys = JSON.parse(raw);
+  } catch {
+    throw invalid;
+  }
+  if (!Array.isArray(keys) || keys.length > 200 ||
+      !keys.every((k) => typeof k === "string" && /^[1-9]\d{0,9}-(0|[1-9]\d{0,9})$/.test(k))) throw invalid;
+  return [...new Set<string>(keys)];
 }
 
 export async function trainingChoices(studentId: number, q: URLSearchParams, db: ArchiveDb = prisma) {
   if (!positiveId(studentId)) throw new ArchiveError("无效的学生");
+  const omit = omittedKeys(q.get("omit"));
   const page = pageNumber(q),
     n = Math.max(1, Math.min(10, Math.trunc(Number(q.get("size")) || 6)));
   const goal = Math.max(0, trainingGoals.indexOf(q.get("goal") ?? ""));
@@ -127,6 +159,11 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
   // A lesson in another stage can prevent a question from being fresh, but it
   // cannot qualify as an original mistake for the selected stage.
   const programming = kind === "programming";
+  // Exclude the entire content identity before the per-group limit, including
+  // copies in other papers. The paginated manual list must remain unchanged.
+  const exclude = omit.length ? sql`deliveryKey NOT IN (
+    SELECT deliveryKey FROM bank WHERE problemId||'-'||caseIndex IN (SELECT value FROM json_each(${JSON.stringify(omit)}))
+  ) AND` : empty;
   const bank = sql`${groupSql(studentId, criteria)}, sent AS (${homeworkHistory(studentId, programming)}), bank AS (
     SELECT p.id problemId,p.title,p.category,p.difficulty,coalesce(i.key+1,0) caseIndex,
       ${programming ? sql`p.id` : objectiveKey(sql`i.value`)} deliveryKey,
@@ -143,7 +180,7 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
           AND NOT EXISTS(SELECT 1 FROM LearningAssignmentProblem ap JOIN LearningAssignment z ON z.id=ap.assignmentId
             WHERE ap.problemId=p.id AND ap.completedAt IS NULL AND z.studentId=${studentId} AND z.status='active')))
   ), candidates AS (
-    SELECT b.*,coalesce(h.sentCount,0) sentCount,h.lastSent,
+    SELECT b.*,coalesce(h.sentCount,0) sentCount,h.lastSent,h.lastResult,
       coalesce(f.sid,0) submissionId,f.practiceId,f.position,coalesce(f.errors,0) errors,f.lastTime,
       z.anchor IS NOT NULL inFilter,coalesce(z.scopeErrors,0) matchedErrors,
       EXISTS(SELECT 1 FROM json_each(${JSON.stringify(retest)}) r WHERE r.value=b.problemId) selected,
@@ -178,7 +215,7 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
     FROM relatedRows
   ), manual AS (
     SELECT *,row_number() OVER (ORDER BY weight DESC,problemId,caseIndex) manualRank,count(*) OVER () total,
-      row_number() OVER (PARTITION BY deliveryKey
+      ${exclude} row_number() OVER (PARTITION BY deliveryKey
         ORDER BY (matchedErrors>0) DESC,inFilter DESC,(attempts>0) DESC,weight DESC,problemId,caseIndex)=1 representative
     FROM scored
   ), ordered AS (
@@ -187,7 +224,7 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
     FROM manual
   ) SELECT problemId,title,category,difficulty,caseIndex,kind,stem,level,labels,submissionId,practiceId,position,
       errors,lastTime,inFilter,matchedErrors,selected,overlap,passed,relapse,attempts,related,manualRank,total,
-      representative,sentCount
+      representative,sentCount,lastSent,lastResult
     FROM ordered WHERE selected OR (representative AND groupRank<=${n}) OR manualRank BETWEEN ${offset + 1} AND ${offset + 12}
     ORDER BY sentCount,lastSent,manualRank`;
   const raw = asNumbers<Candidate[]>(await db.$queryRaw(bank));
@@ -233,6 +270,9 @@ export async function trainingChoices(studentId: number, q: URLSearchParams, db:
       submissionId: row.submissionId,
       practiceId: row.practiceId ?? undefined,
       position: row.position ?? undefined,
+      sentCount: row.sentCount,
+      lastSent: row.lastSent == null ? undefined : Number(row.lastSent),
+      lastResult: row.lastResult ?? undefined,
       reason,
     };
     return {

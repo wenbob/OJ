@@ -9,6 +9,7 @@ import {
 } from "./assignment-problem-picker";
 
 export function AssignmentBuilder({
+  operator,
   activeProblemIds,
   assignmentCounts,
   categories,
@@ -16,6 +17,7 @@ export function AssignmentBuilder({
   studentId,
   suggestedTitle,
 }: {
+  operator: string;
   activeProblemIds: number[];
   assignmentCounts: Record<number, number>;
   categories: string[];
@@ -52,7 +54,7 @@ export function AssignmentBuilder({
     try {
       const response = await fetch("/api/admin/learning/assignments", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-OJ-Staff": operator },
         body: JSON.stringify({
           dueAt: dueAt ? new Date(dueAt).toISOString() : null,
           note,
@@ -78,10 +80,9 @@ export function AssignmentBuilder({
   return (
     <section className="surface overflow-hidden">
       <div className="border-b border-ink-950/10 p-5">
-        <p className="arena-kicker">Assignment Builder</p>
-        <h2 className="mt-1 text-xl font-black">下发专项练习</h2>
+        <h2 className="text-xl font-black">下发专项练习</h2>
         <p className="mt-1 text-xs font-bold text-ink-600">
-          系统只负责推荐；请教师确认、增删和排序后再下发。每份 1–10 题。
+          每份 1–10 题，确认选题和顺序后再下发。
         </p>
       </div>
       <fieldset className="grid min-w-0 gap-5 p-5 xl:grid-cols-[1fr_0.8fr]" disabled={pending}>

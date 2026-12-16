@@ -10,6 +10,7 @@ import { CopyProblemButton } from "@/components/CopyProblemButton";
 import { ObjectiveProblemContent } from "@/components/ObjectiveProblemContent";
 
 import { ProblemSamples } from "@/components/ProblemSamples";
+import { ProblemWorkspace } from "@/components/ProblemWorkspace";
 import { ProblemSubmitForm } from "@/components/ProblemSubmitForm";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import {
@@ -29,6 +30,7 @@ import {
   normalizeProblemType,
   parseObjectiveItems,
 } from "@/lib/objectiveProblem";
+import { getNextLibraryProblemHref } from "@/lib/nextProblem";
 import { prisma } from "@/lib/prisma";
 import { getLatestAcceptedSubmissionIdsByProblem } from "@/lib/problemSubmissionCounts";
 import {
@@ -95,6 +97,7 @@ export async function StaffPracticeProblemPage({
 
   if (!problem || problem.archivedAt) notFound();
   const problemType = normalizeProblemType(problem.problemType);
+  const nextProblemHref = await getNextLibraryProblemHref(user, problem, returnHref);
   const latestAcceptedSubmissionId =
     latestAcceptedSubmissionIds.get(problem.id);
   const objectiveItems =
@@ -128,7 +131,7 @@ export async function StaffPracticeProblemPage({
           canForceRegenerate
           problemId={problem.id}
         >
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_460px]">
+          <ProblemWorkspace accountId={user.id} role={user.role} problemId={problem.id}>
           <article className="surface min-w-0 p-5 md:p-6">
             <div className="flex flex-wrap items-center gap-3">
               <PageHeading kind="problem">{problem.title}</PageHeading>
@@ -192,6 +195,8 @@ export async function StaffPracticeProblemPage({
                   </div>
                 ) : null}
                 <ProblemSubmitForm
+                  nextProblemHref={nextProblemHref}
+                  objectiveItems={publicObjectiveItems}
                   draftContext={{ userId: user.id, role: user.role, scope: "practice" }}
                   defaultCodeTemplate={defaultCodeTemplate}
                   detailHrefBase={`${basePath}/submissions`}
@@ -204,7 +209,7 @@ export async function StaffPracticeProblemPage({
               </div>
             </aside>
           ) : (
-            <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:sticky xl:top-6 xl:self-start">
+            <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:self-start">
               {latestSubmission ? (
                 <section className="surface p-5">
                   <h2 className="text-lg font-black">最近一次提交</h2>
@@ -232,6 +237,8 @@ export async function StaffPracticeProblemPage({
                 </section>
               ) : null}
               <ProblemSubmitForm
+                nextProblemHref={nextProblemHref}
+                objectiveItems={publicObjectiveItems}
                 draftContext={{ userId: user.id, role: user.role, scope: "practice" }}
                 aiCooldownSeconds={staffProgrammingCooldownSeconds ?? 30}
                 aiEnabled={staffProgrammingAiEnabled}
@@ -246,7 +253,7 @@ export async function StaffPracticeProblemPage({
               />
             </aside>
           )}
-          </div>
+          </ProblemWorkspace>
         </ObjectiveAiExplanationProvider>
       </StaffObjectiveAnswerVisibilityProvider>
     </>

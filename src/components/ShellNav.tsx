@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
-  ArrowRight, BookOpen, BookOpenCheck, BrainCircuit, ChartNoAxesCombined,
+  ArrowRight, BookOpen, BookOpenCheck, BrainCircuit, ChartNoAxesCombined, Library, Tags,
   ClipboardList, FileText, Gift, History, House, Megaphone, MessageSquare,
   Settings, Timer, Trophy, Users, type LucideIcon,
 } from "lucide-react";
@@ -33,6 +33,12 @@ const navIcons: Record<string, LucideIcon> = {
   settings: Settings,
 };
 
+export function shellNavIcon(href: string) {
+  if (href === "/admin/problems") return Library;
+  if (href === "/admin/problem-labels") return Tags;
+  return navIcons[href.split("/")[2]] ?? House;
+}
+
 export function ShellNav({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
   const navRef = useRef<HTMLElement>(null);
@@ -57,7 +63,7 @@ export function ShellNav({ items }: { items: NavItem[] }) {
       <nav aria-label="主导航" className="shell-nav-items" ref={navRef}>
         {items.map((item) => {
           const active = isShellNavItemActive(pathname, item.href);
-          const Icon = navIcons[item.href.split("/")[2]] ?? House;
+          const Icon = shellNavIcon(item.href);
           return (
             <NavigationLink
               aria-current={active ? "page" : undefined}

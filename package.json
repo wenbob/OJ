@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/prepare-monaco.mjs",
+    "prebuild": "node scripts/prepare-monaco.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "npm run check:env && node --import ./scripts/load-env.mjs .next/standalone/server.js",

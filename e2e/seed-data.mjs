@@ -170,9 +170,9 @@ export async function prepareE2eDatabase() {
         inputDescription: "",
         objectiveItems: JSON.stringify([
           {
-            answer: "True",
+            answer: "A",
             kind: "judge",
-            options: [],
+            options: [{ label: "A", text: "正确" }, { label: "B", text: "错误" }],
             score: 1,
             stem: "变量可以保存在内存中。",
           },
@@ -446,9 +446,9 @@ export async function prepareE2eDatabase() {
               snapshotAt: new Date(),
               snapshotObjectiveItems: JSON.stringify([
                 {
-                  answer: "True",
+                  answer: "A",
                   kind: "judge",
-                  options: [],
+                  options: [{ label: "A", text: "正确" }, { label: "B", text: "错误" }],
                   score: 1,
                   stem: "变量可以保存在内存中。",
                 },

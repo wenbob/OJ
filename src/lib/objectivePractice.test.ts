@@ -24,7 +24,8 @@ import { prisma } from "./prisma";
 import { readArchive } from "./learningArchive";
 import { createSessionToken, type Role } from "./auth";
 import { objectivePracticeApi } from "./objectivePracticeApi";
-import { gradePractice, previewOrPublishPractice } from "./objectivePractice";
+import { gradePractice, pendingPracticeSummary, previewOrPublishPractice } from "./objectivePractice";
+import { getStudentTasks } from "./studentTasks";
 
 const roles: Role[] = ["student", "student", "teacher", "teacher", "admin", "student"];
 const teacher = { id: 3, username: "u3", role: "teacher" } as const;
@@ -127,6 +128,115 @@ it("checks account, same-origin, role, recipients, historical ownership and vers
   expect((await (await request(3, "staff", "?studentId=2")).json()).total).toBe(1);
 });
 
+const individual = {
+  action: "preview", studentId: 1, studentIds: [1, 2], mode: "quiz", title: "分层巩固",
+  individual: [
+    { studentId: 2, items: [{ submissionId: 0, problemId: 10, caseIndex: 2 }] },
+    { studentId: 1, items: draft.items },
+  ],
+};
+
+it("previews individual quizzes in request order, isolates recipients and replays a single atomic publication", async () => {
+  const response = await request(3, "staff", "", individual);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  const result = await response.json();
+  expect(result.previews).toMatchObject([
+    { students: [{ id: 2, username: "u2" }], totalScore: 3, duplicateCount: 0, items: [{ itemNumber: 2 }] },
+    { students: [{ id: 1, username: "u1" }], totalScore: 5, duplicateCount: 1, items: [{ itemNumber: 1 }, { itemNumber: 1 }] },
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(/"answer"|expectedOutput|sourceSubmissionId|fingerprint|snapshotObjectiveItem/);
+  expect(await prisma.objectivePractice.count()).toBe(0);
+  const body = { ...individual, action: "publish", revision: result.revision, requestId: "individual-quiz-001" };
+  for (const modification of [
+    { title: "改标题" }, { studentId: 2 }, { individual: [...individual.individual].reverse() },
+    { revision: result.previews[0].revision },
+  ]) expect((await request(3, "staff", "", { ...body, ...modification })).status).toBe(409);
+  expect((await request(4, "staff", "", body)).status).toBe(409);
+  expect(await prisma.objectivePractice.count()).toBe(0);
+
+  const repeated = await Promise.all([previewOrPublishPractice(teacher, body), previewOrPublishPractice(teacher, body)]);
+  expect(repeated).toEqual([{ ids: [1, 2] }, { ids: [1, 2] }]);
+  expect((await request(3, "staff", "", { ...body, mode: "review" })).status).toBe(409);
+  expect((await request(3, "staff", "", { ...draft, action: "publish", revision: result.revision, requestId: body.requestId })).status).toBe(409);
+  expect(await prisma.objectivePractice.count()).toBe(2);
+  expect(await prisma.objectivePracticeItem.count()).toBe(3);
+  expect(await prisma.objectivePracticeRecipient.count()).toBe(2);
+  expect((await request(1, "student", 1)).status).toBe(404);
+  expect((await request(2, "student", 2)).status).toBe(404);
+  expect((await (await request(2, "student", 1)).json()).items).toHaveLength(1);
+  expect((await (await request(1, "student", 2)).json()).items).toHaveLength(2);
+  expect((await request(4, "staff", "?id=1")).status).toBe(404);
+  await prisma.problem.updateMany({ data: { archivedAt: new Date() } });
+  expect(await (await request(3, "staff", "", body)).json()).toEqual({ ids: [1, 2] });
+});
+
+it("validates the complete individual roster, one source owner per assignment and every live version", async () => {
+  const [second, first] = individual.individual;
+  const body = { ...individual, mode: "review" };
+  expect((await request(1, "staff", "", body)).status).toBe(403);
+  expect((await request(3, "staff", "", body, true)).status).toBe(403);
+  for (const change of [
+    { items: draft.items }, { individual: [first, first] }, { individual: [first] },
+    { studentIds: [1], individual: [first] }, { studentIds: [1, 6] },
+    { individual: [first, { studentId: 2, items: [] }] },
+    { individual: [first, { studentId: 2, items: Array(11).fill(second.items[0]) }] },
+    { individual: [first, { studentId: 2, items: [{ submissionId: 0, caseIndex: 1 }] }] },
+  ]) expect((await request(5, "staff", "", { ...body, ...change })).status).toBe(400);
+  const foreign = await request(5, "staff", "", { ...body, individual: [first, { studentId: 2, items: first.items }] });
+  expect(foreign.status).toBe(409);
+  expect((await foreign.json()).error).toContain("u2");
+  const { revision } = await (await request(5, "staff", "", body)).json();
+  const publish = { ...body, action: "publish", revision, requestId: "individual-review-001" };
+  await prisma.problem.update({ where: { id: 20 }, data: { archivedAt: new Date() } });
+  const stale = await request(5, "staff", "", publish);
+  expect(stale.status).toBe(409);
+  expect((await stale.json()).error).toContain("u1");
+  await prisma.problem.update({ where: { id: 20 }, data: { archivedAt: null } });
+  await prisma.user.update({ where: { id: 1 }, data: { username: "edited" } });
+  expect((await request(5, "staff", "", publish)).status).toBe(409);
+  expect(await prisma.objectivePractice.count()).toBe(0);
+  expect(await prisma.objectivePracticeRecipient.count()).toBe(0);
+});
+
+it("rolls back an earlier assignment when the last individual write fails, then accepts the same request", async () => {
+  const body = { ...individual, mode: "review" };
+  const { revision } = await (await request(3, "staff", "", body)).json();
+  const publish = { ...body, action: "publish", revision, requestId: "individual-review-002" };
+  await prisma.$executeRaw`CREATE TRIGGER fail_second_recipient BEFORE INSERT ON ObjectivePracticeRecipient
+    WHEN NEW.studentId=1 BEGIN SELECT RAISE(ABORT,'simulate second write failure'); END`;
+  await expect(previewOrPublishPractice(teacher, publish)).rejects.toThrow();
+  expect(await prisma.objectivePractice.count()).toBe(0);
+  expect(await prisma.objectivePracticeRecipient.count()).toBe(0);
+  expect(await prisma.objectivePracticeItem.count()).toBe(0);
+  await prisma.$executeRaw`DROP TRIGGER fail_second_recipient`;
+  expect(await (await request(3, "staff", "", publish)).json()).toEqual({ ids: [1, 2] });
+});
+
+it("accepts 100 distinct ten-item plans in one bounded staff request", async () => {
+  const studentIds = Array.from({ length: 100 }, (_, index) => index + 100);
+  await prisma.user.createMany({ data: studentIds.map(id => ({
+    id, role: "student", username: "class-" + id, passwordHash: "fixture",
+  })) });
+  const paper = Array.from({ length: 10 }, (_, index) => ({ ...items[0], stem: "题干 " + index }));
+  await prisma.problem.update({ where: { id: 10 }, data: { objectiveItems: JSON.stringify(paper) } });
+  const sources = paper.map((_, i) => ({ problemId: 10, caseIndex: i + 1, submissionId: 0, title: "本地不可信标题" }));
+  const input = {
+    ...individual, studentIds, studentId: studentIds[0], individual: studentIds.map(studentId => ({ studentId, items: sources })),
+  };
+  expect(Buffer.byteLength(JSON.stringify(input))).toBeGreaterThan(64 * 1024);
+  const { previews, revision } = await (await request(3, "staff", "", input)).json();
+  expect(previews).toHaveLength(100);
+  expect(previews[99].items).toHaveLength(10);
+  expect(previews[99].items[0].problemTitle).toBe("套卷10");
+  const oversized = { ...input, note: "x".repeat(192 * 1024) };
+  expect((await request(3, "staff", "", oversized)).status).toBe(413);
+  const response = await request(3, "staff", "", { ...input, revision, action: "publish", requestId: "class-publication-001" });
+  expect((await response.json()).ids).toHaveLength(100);
+  expect(await prisma.objectivePracticeItem.count()).toBe(1000);
+  expect(await prisma.objectivePracticeRecipient.count()).toBe(100);
+});
+
 it("isolates a student's attempts, allows correction, freezes complete results and never writes official progress", async () => {
   await createPractice();
   const response = await request(1, "student", 1);
@@ -171,6 +281,78 @@ it("isolates a student's attempts, allows correction, freezes complete results a
     item: 1, kind: "judge", attempts: 3, errors: 1, passed: true, position: 2,
   });
   expect(JSON.stringify(archive)).not.toMatch(/"answer"|expectedOutput|snapshotObjectiveItem/);
+});
+
+it("combines pending work by deadline without duplicating programming reminders or leaking recipients", async () => {
+  const now = Date.now();
+  const assignment = (title: string, offset: number | null, completed = false, status = "active") =>
+    prisma.learningAssignment.create({ data: {
+      studentId: 1, title, status, dueAt: offset === null ? null : new Date(now + offset),
+      problems: { create: { problemTitle: "编程", problemCategory: "循环", problemDifficulty: "基础",
+        completedAt: completed ? new Date(now) : null } },
+    } });
+  await assignment("先到期", 120000);
+  await assignment("后到期", 180000);
+  await assignment("无期限", null);
+  await assignment("已逾期", -60000);
+  await assignment("已完成", 10000, true);
+  await assignment("已归档", 5000, false, "archived");
+  await createPractice();
+  const quiz = { ...draft, studentIds: [1], mode: "quiz", title: "小测", dueAt: new Date(now + 60000).toISOString() };
+  const { preview } = await previewOrPublishPractice(teacher, quiz);
+  const { id } = await previewOrPublishPractice(teacher, {
+    ...quiz, action: "publish", revision: preview!.revision, requestId: "tasks-quiz-publication",
+  });
+  const one = await getStudentTasks(1);
+  expect(one.total).toBe(6);
+  expect(one.next.map(row => row.title)).toEqual(["小测", "先到期", "错题复习"]);
+  expect(one.next[1].pendingCount).toBe(4);
+  expect(one.reminderItems.map(row => row.title)).toEqual(["先到期", "后到期", "已逾期", "无期限"]);
+  expect(one.active[2].overdue).toBe(true);
+  const list = await getStudentTasks(1, true);
+  expect(list.next).toEqual(one.next);
+  expect(list.completed.map(row => row.title)).toEqual(["已完成"]);
+  expect(list.archived.map(row => row.title)).toEqual(["已归档"]);
+  expect((await getStudentTasks(2)).next.map(row => row.title)).toEqual(["错题复习"]);
+  expect((await getStudentTasks(6)).total).toBe(0);
+
+  const attempt = { answers: ["B", "B"], attemptCount: 0, requestId: "tasks-first-attempt" };
+  await gradePractice(1, id!, attempt);
+  await gradePractice(1, 1, attempt);
+  const after = await getStudentTasks(1);
+  expect(after.total).toBe(5);
+  expect(after.next[1]).toMatchObject({
+    mode: "review", needsCorrection: true, completedCount: 1, correctionCount: 1, itemCount: 2,
+  });
+  expect(JSON.stringify(after.next)).not.toMatch(/"answer"|snapshotObjectiveItem|correctCount/);
+  await gradePractice(1, 1, { answers: ["A", "B"], attemptCount: 1, requestId: "tasks-second-attempt" });
+  expect((await getStudentTasks(1)).next.map(row => row.mode)).toEqual(["programming"]);
+});
+
+it("counts unpaged tasks, skips paused and closed items and hides objective work during a live exam", async () => {
+  const deadline = new Date(Date.now() + 3600000);
+  const make = (id: number, dueAt: Date | null, problemId = 10) => prisma.objectivePractice.create({ data: {
+    id, title: `练习${id}`, dueAt, requestId: `pending-practice-${id}`, requestHash: "fixture",
+    mode: "review", createdByName: "teacher", itemCount: 1, totalScore: 2,
+    items: { create: { position: 1, problemId, problemTitle: "判断题", itemNumber: 1,
+      fingerprint: "test", snapshotObjectiveItem: JSON.stringify(items[0]) } },
+    recipients: { create: { studentId: 1 } },
+  } });
+  await make(1, deadline);
+  for (let i = 2; i <= 22; i++) await make(i, null);
+  await make(23, new Date(deadline.getTime() - 1000), 20);
+  await make(24, new Date(0));
+  await prisma.problem.update({ where: { id: 20 }, data: { archivedAt: new Date() } });
+  const tasks = await getStudentTasks(1);
+  expect(tasks.total).toBe(22);
+  expect(tasks.next).toMatchObject([{ id: 1, pendingCount: 22, dueAt: deadline }]);
+  expect(tasks.reminderItems).toHaveLength(0);
+  expect(await pendingPracticeSummary(1, deadline)).toMatchObject([{ id: 22, pendingCount: 21 }]);
+  const exam = await prisma.exam.create({ data: { title: "进行中", status: "published", durationMin: 60 } });
+  await prisma.examRecord.create({ data: { examId: exam.id, userId: 1, status: "in_progress" } });
+  expect(await getStudentTasks(1)).toMatchObject({ total: 0, next: [], examBlocked: true });
+  await prisma.examRecord.updateMany({ data: { status: "submitted" } });
+  expect(await getStudentTasks(1)).toMatchObject({ total: 22, examBlocked: false });
 });
 
 it("rejects unsafe historical and stale selections before writing any recipients", async () => {

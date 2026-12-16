@@ -127,22 +127,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if (problem.problemType === "programming" && problem.testCases.length === 0) {
       return NextResponse.json({ error: "该题还没有测试点" }, { status: 400 });
     }
-    const objectiveItems =
-      problem.problemType === "objective"
-        ? parseObjectiveItems(problem.objectiveItems)
-        : [];
     let objectiveReservation: ReturnType<
       typeof reserveObjectiveSubmission
     > | null = null;
-    if (problem.problemType === "objective") {
-      const objectiveErrors = validateObjectiveItems(objectiveItems);
-      if (objectiveErrors.length > 0) {
-        return NextResponse.json(
-          { error: `该客观题配置无效：${objectiveErrors[0]}` },
-          { status: 400 },
-        );
-      }
-    }
+    let objectiveSource = problem.objectiveItems;
 
     const submissionType = examId === null ? "practice" : "exam";
 
@@ -190,7 +178,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         include: {
           problems: {
             where: { problemId },
-            select: { id: true },
+            select: { id: true, snapshotObjectiveItems: true },
             take: 1,
           },
         },
@@ -202,6 +190,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
           { status: 404 },
         );
       }
+      objectiveSource = exam.problems[0].snapshotObjectiveItems ?? objectiveSource;
       if (exam.examType !== problem.problemType) {
         return NextResponse.json(
           { error: "考试类型与题目类型不一致" },
@@ -252,6 +241,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
         return NextResponse.json(
           { error: "考试已超时，不能继续提交" },
           { status: 403 },
+        );
+      }
+    }
+
+    const objectiveItems = problem.problemType === "objective" ? parseObjectiveItems(objectiveSource) : [];
+    if (problem.problemType === "objective") {
+      const objectiveErrors = validateObjectiveItems(objectiveItems);
+      if (objectiveErrors.length > 0) {
+        return NextResponse.json(
+          { error: `该客观题配置无效：${objectiveErrors[0]}` },
+          { status: 400 },
         );
       }
     }

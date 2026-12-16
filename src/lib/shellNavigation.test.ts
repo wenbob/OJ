@@ -3,12 +3,7 @@ import { getStaffNav } from "./staffAccess";
 import { isShellNavItemActive } from "./shellNavigation";
 
 function getActiveTeacherLabels(pathname: string) {
-  const items = [
-    ...getStaffNav("teacher"),
-    { href: "/teacher/ai-usage", label: "AI 使用" },
-    { href: "/teacher/learning", label: "学情看板" },
-    { href: "/teacher/leaderboard", label: "天梯榜" },
-  ];
+  const items = getStaffNav("teacher");
 
   return items
     .filter((item) => isShellNavItemActive(pathname, item.href))

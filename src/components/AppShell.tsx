@@ -3,6 +3,7 @@ import { Code2 } from "lucide-react";
 import { CurrentUser, roleHome } from "@/lib/auth";
 import { LogoutButton } from "@/components/LogoutButton";
 import { RankEmblem } from "@/components/RankEmblem";
+import { StaffFrame } from "@/components/StaffFrame";
 import { ShellNav } from "@/components/ShellNav";
 import { SessionPresenceGuard } from "@/components/SessionPresenceGuard";
 import { AnnouncementNotifier } from "@/components/AnnouncementNotifier";
@@ -10,6 +11,7 @@ import { getStudentRankingSummaryForUser } from "@/lib/ranking";
 import { getPublicSettings } from "@/lib/settings";
 
 type NavItem = {
+  group?: string;
   href: string;
   label: string;
 };
@@ -34,38 +36,43 @@ export async function AppShell({
       : Promise.resolve(null),
   ]);
   const { siteName } = publicSettings;
-  const supplementalItems = user.role !== "student"
-    ? [
-        {
-          href: `${user.role === "admin" ? "/admin" : "/teacher"}/ai-usage`,
-          label: "AI 使用",
-        },
-        {
-          href: `${user.role === "admin" ? "/admin" : "/teacher"}/learning`,
-          label: "学情看板",
-        },
-        {
-          href: `${user.role === "admin" ? "/admin" : "/teacher"}/leaderboard`,
-          label: "天梯榜",
-        },
-        {
-          href: `${user.role === "admin" ? "/admin" : "/teacher"}/feedback`,
-          label: "问题反馈",
-        },
-      ]
-    : [
-        { href: "/student/assignments", label: "专项练习" },
-        { href: "/student/review", label: "错题本" },
-        { href: "/student/leaderboard", label: "天梯榜" },
-        { href: "/student/rewards", label: "我的奖励" },
-        { href: "/student/feedback", label: "问题反馈" },
-      ];
-  const shellNav = supplementalItems.reduce(
-    (items, item) =>
-      items.some((navItem) => navItem.href === item.href) ? items : [...items, item],
-    nav,
-  );
-  shellNav.push({ href: `/${user.role}/announcements`, label: user.role === "admin" ? "公告管理" : "公告" });
+  if (user.role !== "student" && !locked) {
+    const preference = `oj:staff-sidebar:v1:${user.id}:${user.role}`;
+    return (
+      <StaffFrame
+        key={preference}
+        preference={preference}
+        items={nav}
+        brand={
+          <Link className="group flex min-w-0 items-center gap-3" href={roleHome(user.role)}>
+            <BrandIdentity siteName={siteName} title={title} />
+          </Link>
+        }
+        account={
+          <>
+            <span className="identity-chip shell-user-name truncate px-3 py-2 text-sm font-semibold text-ink-800" title={user.username}>
+              {user.username}<span className="hidden sm:inline"> · {user.role === "admin" ? "管理员" : "老师"}</span>
+            </span>
+            <LogoutButton />
+          </>
+        }
+      >
+        {children}
+        {user.role === "teacher" ? <AnnouncementNotifier key={user.id} /> : null}
+      </StaffFrame>
+    );
+  }
+  const shellNav = [...nav];
+  for (const item of [
+    { href: "/student/assignments", label: "专项练习" },
+    { href: "/student/review", label: "错题本" },
+    { href: "/student/leaderboard", label: "天梯榜" },
+    { href: "/student/rewards", label: "我的奖励" },
+    { href: "/student/feedback", label: "问题反馈" },
+    { href: "/student/announcements", label: "公告" },
+  ]) {
+    if (!shellNav.some((existing) => existing.href === item.href)) shellNav.push(item);
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-app-shell-root>

@@ -5,9 +5,9 @@ import { PayloadTooLargeError, REQUEST_LIMITS, readJsonWithLimit } from "./reque
 import { PracticeError } from "./objectivePracticeSource";
 import { gradePractice, practiceDetail, practiceList, practiceReport, previewOrPublishPractice } from "./objectivePractice";
 
-async function readBody(request: NextRequest): Promise<Record<string, unknown>> {
+async function readBody(request: NextRequest, maxBytes: number = REQUEST_LIMITS.smallJsonBytes): Promise<Record<string, unknown>> {
   try {
-    const value = await readJsonWithLimit(request, REQUEST_LIMITS.smallJsonBytes);
+    const value = await readJsonWithLimit(request, maxBytes);
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
     return value;
   } catch (error) {
@@ -29,7 +29,7 @@ export async function objectivePracticeApi(request: NextRequest, audience: "staf
       const auth = await requireStaffApiUser(request);
       if (auth.response) return privateResponse(auth.response);
       const result = request.method === "POST"
-        ? await previewOrPublishPractice(auth.user, await readBody(request))
+        ? await previewOrPublishPractice(auth.user, await readBody(request, 192 * 1024))
         : params.has("id")
           ? await practiceReport(auth.user, Number(params.get("id")))
           : await practiceList(Number(params.get("studentId")), page, auth.user);

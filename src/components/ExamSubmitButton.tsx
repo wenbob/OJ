@@ -1,10 +1,12 @@
 "use client";
 
+import { useExamAnswers } from "@/components/ExamAnswerSession";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 export function ExamSubmitButton({ examId }: { examId: number }) {
   const router = useRouter();
+  const session = useExamAnswers();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -18,6 +20,7 @@ export function ExamSubmitButton({ examId }: { examId: number }) {
         `/api/exams/${examId}/submit?trigger=manual`,
         {
           method: "POST",
+          body: session?.payload(true),
         },
       );
       const data = await response.json().catch(() => ({}));

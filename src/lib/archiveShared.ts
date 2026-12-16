@@ -129,6 +129,9 @@ export type Pick = {
   submissionId: number;
   practiceId?: number;
   position?: number;
+  sentCount?: number;
+  lastSent?: number;
+  lastResult?: "passed" | "incorrect" | "pending";
   title: string;
   reason: string;
   category: string;

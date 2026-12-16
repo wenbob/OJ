@@ -4,6 +4,7 @@ import {
   BulkLearningAssignmentConflictError,
   BulkLearningAssignmentInvalidProblemError,
   createBulkLearningAssignments,
+  previewBulkAssignments,
   validateBulkLearningAssignmentDraft,
 } from "@/lib/learningAssignments";
 import { prisma } from "@/lib/prisma";
@@ -15,6 +16,7 @@ vi.mock("@/lib/learningAssignments", async (importOriginal) => {
   return {
     ...actual,
     createBulkLearningAssignments: vi.fn(),
+    previewBulkAssignments: vi.fn(),
     validateBulkLearningAssignmentDraft: vi.fn(),
   };
 });
@@ -80,6 +82,21 @@ describe("POST /api/admin/learning/assignments/bulk", () => {
       db: {},
       draft,
     });
+  });
+
+  it("keeps previews read-only and refuses incomplete confirmation requests", async () => {
+    const revision = "a".repeat(64);
+    vi.mocked(previewBulkAssignments).mockResolvedValueOnce({ preview: [], revision });
+    const response = await POST(request({ ...draft, action: "preview" }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(previewBulkAssignments).toHaveBeenCalledWith({}, draft, 7);
+    for (const fields of [{ revision }, { action: "publish" }, { action: "wrong", revision }]) {
+      expect((await POST(request({ ...draft, ...fields }))).status).toBe(400);
+    }
+    expect(createBulkLearningAssignments).not.toHaveBeenCalled();
+    expect((await POST(request({ ...draft, action: "publish", revision }))).status).toBe(201);
+    expect(createBulkLearningAssignments).toHaveBeenCalledWith({ createdById: 7, db: {}, draft, revision });
   });
 
   it("returns structured conflicts with zero partial-success response", async () => {

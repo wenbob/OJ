@@ -1,5 +1,6 @@
 "use client";
 
+import { useExamAnswers } from "@/components/ExamAnswerSession";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -117,6 +118,7 @@ export function consumeReloadOfCurrentExam({
 }
 
 export function ExamExitGuard({ examId }: { examId: number }) {
+  const answerPayload = useExamAnswers()?.payload;
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [error, setError] = useState("");
@@ -213,6 +215,7 @@ export function ExamExitGuard({ examId }: { examId: number }) {
     async function submitBeforeNavigation(trigger: ExamSubmitTrigger) {
       if (submittingRef.current) return submittingRef.current;
       const request = fetch(submitUrl(trigger), {
+        body: answerPayload?.(),
         method: "POST",
         credentials: "same-origin",
       })
@@ -237,16 +240,13 @@ export function ExamExitGuard({ examId }: { examId: number }) {
       if (exitCommittedRef.current || unloadSentRef.current) return;
       unloadSentRef.current = true;
       const url = submitUrl("pagehide");
-      const sent = navigator.sendBeacon?.(
-        url,
-        new Blob([], { type: "text/plain" }),
-      );
-      if (!sent) {
-        void fetch(url, {
-          method: "POST",
-          credentials: "same-origin",
-          keepalive: true,
-        });
+      const body = new Blob([answerPayload?.() ?? ""], { type: "text/plain" });
+      // Keep the record binding even if only previously saved answers fit the beacon budget.
+      const fallback = answerPayload?.(true);
+      const payload = body.size <= 60 * 1024 ? body : fallback;
+      if (!navigator.sendBeacon?.(url, payload)) {
+        void fetch(url, { method: "POST", credentials: "same-origin", keepalive: true, body: payload })
+          .catch(() => navigator.sendBeacon?.(url, fallback));
       }
     }
 
@@ -340,10 +340,10 @@ export function ExamExitGuard({ examId }: { examId: number }) {
       window.removeEventListener("popstate", onPopState, true);
       if (rearmTimer !== null) window.clearTimeout(rearmTimer);
     };
-  }, [examId, routeKey]);
+  }, [answerPayload, examId, routeKey]);
 
   return (
-    <div className="mb-5 grid gap-2" role="status">
+    <div className="ws-exam-warning mb-5 grid gap-2" role="status">
       <p className="border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-black text-amber-950">
         考试进行中，浏览器后退将被拦截；刷新、关闭或离开页面会自动交卷。同一场考试内切换题目不受影响。
       </p>

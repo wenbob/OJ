@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createBulkLearningAssignments,
+  previewBulkAssignments,
   createLearningAssignment,
   getAssignmentProgress,
   replaceLearningAssignmentProblems,
@@ -302,6 +303,7 @@ describe("learning assignment database safeguards", () => {
 
 describe("bulk learning assignment database safeguards", () => {
   function bulkDatabase({
+    modified = 0,
     archivedProblemId = null as number | null,
     conflicts = [] as Array<{
       assignment: { studentId: number };
@@ -325,6 +327,7 @@ describe("bulk learning assignment database safeguards", () => {
       problem: {
         findMany: vi.fn(async () => [
           {
+            updatedAt: new Date(modified),
             archivedAt: archivedProblemId === 10 ? new Date() : null,
             category: "循环",
             difficulty: "入门",
@@ -333,6 +336,7 @@ describe("bulk learning assignment database safeguards", () => {
             title: "公共题",
           },
           {
+            updatedAt: new Date(0),
             archivedAt: archivedProblemId === 11 ? new Date() : null,
             category: "数组",
             difficulty: "普及-",
@@ -343,6 +347,8 @@ describe("bulk learning assignment database safeguards", () => {
         ]),
       },
       user: {
+        findFirst: vi.fn(async ({ where }: { where: { id: number } }) =>
+          where.id === 8 ? null : { id: where.id, role: "teacher" }),
         findMany: vi.fn(async () => students),
       },
     };
@@ -357,6 +363,37 @@ describe("bulk learning assignment database safeguards", () => {
     note: "请按顺序完成",
     title: "课后练习",
   };
+
+  it("previews without writing and rejects changed per-student plans before the first write", async () => {
+    const db = bulkDatabase();
+    const { preview, revision } = await previewBulkAssignments(db as never, draft, 9);
+    expect(preview.map(row => row.problems.map(p => p.problemId))).toEqual([[10], [10, 11]]);
+    expect(preview.map(row => row.username)).toEqual(["student02", "student03"]);
+    expect(db.learningAssignment.create).not.toHaveBeenCalled();
+    await expect(createBulkLearningAssignments({
+      createdById: 10, db: db as never, draft, revision,
+    })).rejects.toThrow("重新预览");
+    expect(db.learningAssignment.create).not.toHaveBeenCalled();
+    const changed = { ...draft, assignments: [{ studentId: 2, problemIds: [11] }, draft.assignments[1]] };
+    await expect(createBulkLearningAssignments({
+      createdById: 9, db: db as never, draft: changed, revision,
+    })).rejects.toThrow("重新预览");
+    expect(db.learningAssignment.create).not.toHaveBeenCalled();
+    const created = await createBulkLearningAssignments({ createdById: 9, db: db as never, draft, revision });
+    expect(created.map(r => r.problemCount)).toEqual([1, 2]);
+  });
+
+  it("rejects a renamed role or a changed problem even if the displayed title stayed identical", async () => {
+    const { revision } = await previewBulkAssignments(bulkDatabase() as never, draft, 9);
+    const stale = bulkDatabase({ modified: 1 });
+    await expect(createBulkLearningAssignments({
+      createdById: 9, db: stale as never, draft, revision,
+    })).rejects.toThrow("重新预览");
+    await expect(createBulkLearningAssignments({
+      createdById: 8, db: stale as never, draft, revision,
+    })).rejects.toThrow("权限已变化");
+    expect(stale.learningAssignment.create).not.toHaveBeenCalled();
+  });
 
   it("writes one independent assignment per student with immutable snapshots", async () => {
     const db = bulkDatabase();

@@ -30,6 +30,7 @@ DROP TABLE IF EXISTS "AiConversationTurn";
 DROP TABLE IF EXISTS "AiConversation";
 DROP TABLE IF EXISTS "ExamRecordResumeAudit";
 DROP TABLE IF EXISTS "ExamArchiveAudit";
+DROP TABLE IF EXISTS "ObjectiveExamAnswer";
 DROP TABLE IF EXISTS "ExamRecord";
 DROP TABLE IF EXISTS "ExamProblem";
 DROP TABLE IF EXISTS "Exam";
@@ -349,6 +350,15 @@ CREATE TABLE "ExamRecord" (
 CREATE UNIQUE INDEX "ExamRecord_examId_userId_key" ON "ExamRecord"("examId", "userId");
 CREATE INDEX "ExamRecord_userId_status_idx" ON "ExamRecord"("userId", "status");
 CREATE INDEX "ExamRecord_examId_status_idx" ON "ExamRecord"("examId", "status");
+
+CREATE TABLE "ObjectiveExamAnswer" (
+  "examRecordId" INTEGER NOT NULL,
+  "problemId" INTEGER NOT NULL,
+  "code" TEXT NOT NULL,
+  "savedAt" DATETIME NOT NULL,
+  PRIMARY KEY ("examRecordId", "problemId"),
+  CONSTRAINT "ObjectiveExamAnswer_examRecordId_fkey" FOREIGN KEY ("examRecordId") REFERENCES "ExamRecord"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
 
 CREATE TABLE "ExamRecordResumeAudit" (
   "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,

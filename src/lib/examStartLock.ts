@@ -1,4 +1,6 @@
-const tails = new Map<number, Promise<void>>();
+// App Router can bundle save, submit and login into separate modules.
+const runtime = globalThis as typeof globalThis & { ojExamRecordTails?: Map<number, Promise<void>> };
+const tails = runtime.ojExamRecordTails ??= new Map<number, Promise<void>>();
 
 export async function runExamRecordSerialized<T>(
   userId: number,

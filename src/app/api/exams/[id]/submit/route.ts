@@ -5,6 +5,8 @@ import {
   isExamExpired,
 } from "@/lib/examScoring";
 import { studentExamAccess } from "@/lib/examAudience";
+import { withExamSubmissionActivity } from "@/lib/examLifecycle";
+import { examAnswerErrorResponse, readExamAnswers } from "@/lib/objectiveExamAnswers";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = {
@@ -102,38 +104,21 @@ export async function POST(request: NextRequest, context: RouteContext) {
     });
   }
 
-  const shouldExpire =
-    record.exam.status !== "published" ||
-    isExamExpired({
-      durationMin: record.exam.durationMin,
-      startedAt: record.startedAt,
+  let examRecord;
+  try {
+    const { answers, attempt } = await readExamAnswers(request);
+    const receivedAt = new Date();
+    const shouldExpire = record.exam.status !== "published" || isExamExpired({
+      durationMin: record.exam.durationMin, startedAt: record.startedAt, now: receivedAt,
     });
-
-  if (shouldExpire) {
-    const examRecord = await finishExamRecord({
-      examId,
-      status: "expired",
-      userId: auth.user.id,
-    });
-    logExamSubmit({
-      examId,
-      initialStatus: record.status,
-      recordId: record.id,
-      resultingStatus: examRecord.status,
-      trigger,
-      userId: auth.user.id,
-    });
-    return NextResponse.json({
-      examRecord,
-      resultHref: `/student/exams/${examId}/result`,
-    });
+    examRecord = await withExamSubmissionActivity(answers.length ? examId : null, () =>
+      finishExamRecord({
+        examId, answers, attempt, receivedAt, status: shouldExpire ? "expired" : "submitted", userId: auth.user.id,
+      }),
+    );
+  } catch (error) {
+    return examAnswerErrorResponse(error);
   }
-
-  const examRecord = await finishExamRecord({
-    examId,
-    status: "submitted",
-    userId: auth.user.id,
-  });
   logExamSubmit({
     examId,
     initialStatus: record.status,

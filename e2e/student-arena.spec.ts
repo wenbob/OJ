@@ -14,7 +14,17 @@ test("student home keeps native practice links, tier fallback and keyboard ranki
   const start = page.getByRole("link", { name: "开始刷题", exact: true });
   await expect(start).toHaveAttribute("href", "/student/problems");
   await expect(page.locator(".rank-emblem-home")).toHaveAttribute("data-image-state", "loaded");
-  await page.setViewportSize({ width: 320, height: 900 });
+  const today = page.getByRole("heading", { name: "今日学习" });
+  const action = page.getByTestId("student-primary-action");
+  for (const width of [1366, 768, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(today).toBeVisible();
+    await expect(action).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const first = await action.boundingBox();
+    const rank = await page.locator(".training-rank-copy").boundingBox();
+    expect(first!.y + first!.height).toBeLessThan(rank!.y);
+  }
   await start.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/student\/problems$/);

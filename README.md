@@ -16,10 +16,17 @@
 > [!IMPORTANT]
 > 当前架构面向低并发、单实例教学，不提供高并发竞赛容量承诺。正式使用必须启用 Docker Judge、HTTPS、强随机会话密钥和数据库备份。本文中的演示账号仅由本地初始化创建，不是线上体验账号。
 
+## 本次更新 · v2026.12.16
+
+[后台体验第三期](docs/staff-experience-phase3.md)已接入老师和管理员的分组侧栏、学情目录返回、锁题换题与本机题单草稿。多人下发前可分别核对每位学生的编程专项、复习单或小测。
+
+[学生体验第二期](docs/student-experience-phase2.md)已接入“今日学习”、三端做题工作区和客观题答题卡，沿用[第一期](docs/student-experience-phase1.md)的考试暂存、整卷计分与草稿隔离。
+
 ## 近期版本
 
 | 上线版本 | 教学场景 | 操作入口 |
 | --- | --- | --- |
+| `v2026.12.16` | 学生按任务继续练习，客观考试跨组暂存、统一交卷。老师锁定共用题，再按每位学生的错题分别组题、预览和下发 | 今日学习 / 做题工作区 / 学情看板 → 个性化训练 |
 | `v2026.12.14` | 同一批错题分几次发，优先覆盖还没发过的题。组卷前核对整组实考题数和总分 | 个性化训练 → 只加入未发过的题 / 预览考试范围 |
 | `v2026.12.13` | 找回学生以前做错、后来改对的题，按阶段安排复习并跟进效果 | 学情看板 → 学生详情 → 做题档案 → 个性化训练 |
 
@@ -211,7 +218,7 @@ AI_CUSTOM_API_KEY=
 
 [![学生正式提交后的数据流：服务端校验、按题型判分、SQLite 持久化与脱敏返回](docs/architecture/answer-flow.svg)](https://wenbob.github.io/OJ/architecture/?view=answer)
 
-学生点击正式提交后，服务端验证身份和考试/专项上下文；编程题经进程内队列与 Docker 评测，客观题直接在服务端判分。提交与逐测试点/小题结果写入 SQLite，继而参与考试计分、专项进度和天梯统计；返回学生前由服务端脱敏。编辑器草稿留在浏览器，试运行不创建正式提交。生产数据库为 `/www/oj/prisma/prod.db`，备份放在 `/www/backups`。正式考试发布时固定题目与分值快照，后续题库编辑不改写历史计分依据。
+学生点击正式提交后，服务端验证身份和考试/专项上下文；编程题经进程内队列与 Docker 评测，客观题直接在服务端判分。提交与逐测试点/小题结果写入 SQLite，继而参与考试计分、专项进度和天梯统计；返回学生前由服务端脱敏。日常编辑器草稿留在浏览器，试运行不创建正式提交。正式选择判断考试还会暂存各组答案，整卷交卷时统一判分。生产数据库为 `/www/oj/prisma/prod.db`，备份放在 `/www/backups`。正式考试发布时固定题目与分值快照，后续题库编辑不改写历史计分依据。
 
 </details>
 
@@ -223,6 +230,7 @@ AI_CUSTOM_API_KEY=
 | --- | --- |
 | 页面、布局、API | [`src/app/`](src/app/) |
 | 三端共用 UI 与题目入口 | [`PageHeading.tsx`](src/components/PageHeading.tsx)、[`ProblemEntryLink.tsx`](src/components/ProblemEntryLink.tsx)、[组件、交互与验证清单](docs/ui-unification-2026-10-02.md) |
+| 三端做题工作区 | [分栏与手机面板](src/components/ProblemWorkspace.tsx) · [客观题答题卡](src/components/ObjectiveAnswerCard.tsx) · [下一题](src/lib/nextProblem.ts) |
 | Monaco 编辑器 | [`CodeEditor.tsx`](src/components/CodeEditor.tsx) |
 | 账号草稿与三端题库筛选 | [`problemDraft.ts`](src/lib/problemDraft.ts)、[`problemListFilters.ts`](src/lib/problemListFilters.ts)、[草稿与学生题库](docs/drafts-and-library-2026-10-11.md)、[老师与管理员筛选](docs/staff-library-2026-10-11.md) |
 | 题面渲染与导入 | [`ProblemRichText.tsx`](src/components/ProblemRichText.tsx)、[`markdownParser.ts`](src/lib/markdownParser.ts) |
@@ -233,6 +241,9 @@ AI_CUSTOM_API_KEY=
 | 考试计分与离开保护 | [`examScoring.ts`](src/lib/examScoring.ts)、[`ExamExitGuard.tsx`](src/components/ExamExitGuard.tsx) |
 | 学情与专项练习 | [`learningAnalytics.ts`](src/lib/learningAnalytics.ts)、[`learningAssignments.ts`](src/lib/learningAssignments.ts) |
 | 档案、选题与跟踪 | [做题档案](src/lib/learningArchive.ts)、[个性化训练](src/lib/learningTraining.ts)、[效果跟踪](src/lib/learningTracking.ts) |
+| 后台第三期改进 | [操作与验收](docs/staff-experience-phase3.md) · [后台导航](src/components/StaffFrame.tsx) · [组题工作区](src/components/PersonalTraining.tsx) |
+| 学生端第二期改进 | [交互和验收](docs/student-experience-phase2.md) · [今日学习](src/components/StudentToday.tsx) · [本站编辑器资源](scripts/prepare-monaco.mjs) |
+| 学生端第一期改进 | [整卷交卷、草稿保护、错题本和待办](docs/student-experience-phase1.md) · [交卷处理](src/lib/objectiveExamAnswers.ts) · [待办](src/lib/studentTasks.ts) |
 | 客观题任务与定向考试 | [复习单与小测](src/lib/objectivePractice.ts)、[考试草稿](src/app/api/admin/learning/exam-drafts/route.ts)、[考试预览](src/lib/learningExamPreview.ts) |
 | 问题反馈与私有截图 | [`feedback.ts`](src/lib/feedback.ts)、[`feedbackUpload.ts`](src/lib/feedbackUpload.ts)、[反馈功能说明](docs/feedback.md) |
 | 数据库与迁移 | [`schema.prisma`](prisma/schema.prisma)、[`migrations/`](prisma/migrations/)、[`init.sql`](prisma/init.sql) |
@@ -247,6 +258,7 @@ AI_CUSTOM_API_KEY=
 | `Problem` / `TestCase` / `ProblemCategoryOrder` | 题型、题面、分类排序、客观题内容与测试点 |
 | `Submission` / `SubmissionCaseResult` | 日常/考试提交及逐测试点或逐小题结果 |
 | `Exam` / `ExamProblem` / `ExamRecord` | 考试归属、发布快照、作答、截止时间与成绩 |
+| `ObjectiveExamAnswer` | 正式客观题按考试记录和题组暂存，成绩结算成功后在同一事务内清除 |
 | `ExamArchiveAudit` | 考试归档/取消归档动作和操作者身份快照 |
 | `ExamRecordResumeAudit` | 误交卷恢复的操作者、原因与时间 |
 | `LearningAssignment` / `LearningAssignmentProblem` | 专项练习、题目快照与完成进度 |

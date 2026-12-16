@@ -9,7 +9,7 @@ import {
   validateObjectiveItems,
   type ObjectiveItem,
 } from "./objectiveProblem";
-import type { PracticeDraft, PracticePreview, PracticeSource } from "./objectivePracticeShared";
+import type { IndividualPracticeDraft, PracticeDraft, PracticePreview, PracticeSource, PracticeStudent } from "./objectivePracticeShared";
 
 // 本地未配置会话密钥时使用进程内随机密钥，防止通过可预测的预览摘要反推答案。
 const previewSecret = process.env.SESSION_SECRET || randomBytes(32);
@@ -46,8 +46,8 @@ function isDeadline(value: unknown): value is string {
   return new Date(day + "T00:00:00Z").toISOString().slice(0, 10) === day;
 }
 
-export function parsePracticeDraft(value: unknown): PracticeDraft {
-  const { title, mode, note = "", dueAt = null, studentId, studentIds, items } = record(value);
+export function parsePracticeDraft(value: unknown): PracticeDraft | IndividualPracticeDraft {
+  const { title, mode, note = "", dueAt = null, studentId, studentIds, items, individual } = record(value);
   if (typeof title !== "string" || !title.trim() || [...title.trim()].length > 100) throw new PracticeError("标题须为 1～100 字");
   if (typeof note !== "string" || [...note.trim()].length > 1000) throw new PracticeError("说明最多 1000 字");
   if (mode !== "review" && mode !== "quiz") throw new PracticeError("请选择复习单或小测");
@@ -58,11 +58,32 @@ export function parsePracticeDraft(value: unknown): PracticeDraft {
       !studentIds.includes(studentId) || studentIds.length > 100 || new Set(studentIds).size !== studentIds.length) {
     throw new PracticeError("请选择当前学生及其他接收人，最多 100 人且不可重复");
   }
-  if (!Array.isArray(items) || !items.length || items.length > 100) throw new PracticeError("请选择 1～100 道小题");
-  return {
+  const header: Omit<PracticeDraft, "items"> = {
     title: title.trim(), note: note.trim(), mode, studentId, studentIds: [...studentIds].sort((a, b) => a - b),
-    dueAt: dueAt === null ? null : new Date(dueAt).toISOString(), items: items.map(parseSource),
+    dueAt: dueAt === null ? null : new Date(dueAt).toISOString(),
   };
+  if (individual === undefined) {
+    if (!Array.isArray(items) || !items.length || items.length > 100) throw new PracticeError("请选择 1～100 道小题");
+    return { ...header, items: items.map(parseSource) };
+  }
+  if (items !== undefined || !Array.isArray(individual) || studentIds.length < 2 || individual.length !== studentIds.length) {
+    throw new PracticeError("分别组题需选择 2～100 名学生，每人仅一份独立题单");
+  }
+  const remaining = new Set(studentIds);
+  const plans = individual.map((entry, index) => {
+    const { studentId: id, items: list } = record(entry);
+    if (!validId(id) || !remaining.delete(id)) throw new PracticeError("第 " + (index + 1) + " 份题单的接收人重复或不在名单中");
+    if (!Array.isArray(list) || !list.length || list.length > 10) {
+      throw new PracticeError("学生 #" + id + " 请选择 1～10 道小题");
+    }
+    return { studentId: id, items: list.map((item, i) => {
+      try { return parseSource(item); } catch (error) {
+        if (error instanceof PracticeError) throw new PracticeError("学生 #" + id + " 第 " + (i + 1) + " 项" + error.message);
+        throw error;
+      }
+    }) };
+  });
+  return { ...header, individual: plans };
 }
 
 type SourceRow = {
@@ -155,13 +176,9 @@ export async function resolveObjectiveSources(
   });
 }
 
-export async function resolvePracticeDraft(tx: Prisma.TransactionClient, draft: PracticeDraft, operatorId: number) {
-  if (draft.dueAt && Date.parse(draft.dueAt) <= Date.now()) throw new PracticeError("截止时间需晚于当前时间");
-  const students = await tx.user.findMany({
-    where: { id: { in: draft.studentIds }, role: "student" },
-    select: { id: true, username: true }, orderBy: { id: "asc" },
-  });
-  if (students.length !== draft.studentIds.length) throw new PracticeError("所选学生不存在或身份已变化", 409);
+async function resolveOne(
+  tx: Prisma.TransactionClient, draft: PracticeDraft, operatorId: number, students: PracticeStudent[],
+) {
   const unique = new Map<string, Selection>();
   for (const row of await resolveObjectiveSources(tx, draft)) {
     const previous = unique.get(row.fingerprint);
@@ -170,7 +187,6 @@ export async function resolvePracticeDraft(tx: Prisma.TransactionClient, draft: 
   }
   const rows = [...unique.values()];
   const serialized = JSON.stringify({ operatorId, draft, students, rows });
-  if (Buffer.byteLength(serialized) > 2 * 1024 * 1024) throw new PracticeError("题面总量超过 2 MB，请拆分下发");
   const totalScore = getObjectiveTotalScore(rows.map(r => r.item));
   if (!validId(totalScore)) throw new PracticeError("小题总分超出范围，请核实分值");
   const revision = createHmac("sha256", previewSecret)
@@ -180,5 +196,45 @@ export async function resolvePracticeDraft(tx: Prisma.TransactionClient, draft: 
     revision, students, totalScore, duplicateCount: draft.items.length - rows.length,
     items: rows.map((r, i) => ({ ...publicItems[i], problemTitle: r.problemTitle, itemNumber: r.itemNumber })),
   };
-  return { preview, rows };
+  return { preview, rows, bytes: Buffer.byteLength(serialized) };
+}
+
+export async function resolvePracticeDraft(
+  tx: Prisma.TransactionClient, draft: PracticeDraft | IndividualPracticeDraft, operatorId: number,
+) {
+  if (draft.dueAt && Date.parse(draft.dueAt) <= Date.now()) throw new PracticeError("截止时间需晚于当前时间");
+  const students = await tx.user.findMany({
+    where: { id: { in: draft.studentIds }, role: "student" },
+    select: { id: true, username: true }, orderBy: { id: "asc" },
+  });
+  const byId = new Map(students.map(s => [s.id, s]));
+  const missing = draft.studentIds.find(id => !byId.has(id));
+  if (missing) throw new PracticeError("学生 #" + missing + " 不存在或身份已变化", 409);
+  const separate = "individual" in draft;
+  const plans = separate ? draft.individual.map(({ studentId, items }): PracticeDraft => ({
+    title: draft.title, note: draft.note, mode: draft.mode, studentId, studentIds: [studentId], dueAt: draft.dueAt, items,
+  })) : [draft];
+
+  // 按接收人分别核验历史来源并去重。顺序读取以限制大批次的内存峰值。
+  const resolved = [];
+  let totalBytes = 0;
+  for (const plan of plans) {
+    const student = byId.get(plan.studentId)!;
+    try {
+      const result = await resolveOne(tx, plan, operatorId, separate ? [student] : students);
+      totalBytes += result.bytes;
+      if (totalBytes > 2 * 1024 * 1024) throw new PracticeError("题面总量超过 2 MB，请拆分下发");
+      resolved.push({ plan, preview: result.preview, rows: result.rows });
+    } catch (error) {
+      if (separate && error instanceof PracticeError) {
+        throw new PracticeError(student.username + "（#" + student.id + "）" + error.message, error.status);
+      }
+      throw error;
+    }
+  }
+  // 批次签名同时绑定主学生、逐人预览版本和下发顺序。共用题单沿用原签名。
+  const revision = separate ? createHmac("sha256", previewSecret)
+    .update(JSON.stringify([draft.studentId, resolved.map(r => r.preview.revision)])).digest("hex")
+    : resolved[0].preview.revision;
+  return { resolved, revision };
 }

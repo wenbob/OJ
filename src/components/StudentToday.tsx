@@ -1,0 +1,130 @@
+import Link from "next/link";
+import { ArrowRight, ChevronRight } from "lucide-react";
+import { NavigationLink } from "@/components/NavigationLink";
+import { PageHeading } from "@/components/PageHeading";
+import { describeTask, TaskDeadline, TaskLink } from "@/components/StudentTaskPanel";
+import { UiBadge } from "@/components/UiBadge";
+import { UiIcon } from "@/components/UiIcon";
+import type { StudentReviewSummary } from "@/lib/learningReview";
+import { getServerNow } from "@/lib/serverTime";
+import type { StudentTask, StudentTasks } from "@/lib/studentTasks";
+import styles from "./StudentToday.module.css";
+
+type TodayProps = {
+  tasks: StudentTasks;
+  review: StudentReviewSummary;
+  problemCount: number;
+};
+
+function resumeHref(resume: NonNullable<StudentReviewSummary["resume"]>) {
+  return `/student/problems/${resume.problemId}?fromSubmission=${resume.submissionId}`;
+}
+
+function focusFor({ tasks, review, problemCount }: TodayProps) {
+  if (tasks.examBlocked) return {
+    label: "模拟考试", title: "你有一场考试正在进行",
+    detail: "请先完成考试，再继续今天的练习。", action: "查看考试", href: "/student/exams",
+  };
+
+  const task = tasks.next[0];
+  if (task) return { ...describeTask(task), title: task.title };
+  if (review.resume) return {
+    label: "日常编程", title: review.resume.title, detail: "上次提交未通过，可以接着修改代码。",
+    action: "继续编程", href: resumeHref(review.resume),
+  };
+  if (review.pendingProblemCount) return {
+    label: "错题本", title: "先攻克一道错题", detail: `还有 ${review.pendingProblemCount} 道题从未通过。`,
+    action: "去攻克", href: "/student/review?status=pending",
+  };
+  if (review.revisitProblemCount) return {
+    label: "错题本", title: "回顾最近又做错的题", detail: `有 ${review.revisitProblemCount} 道题曾经通过，最近一次没有通过。`,
+    action: "去复习", href: "/student/review?status=revisit",
+  };
+  return problemCount ? {
+    label: "自主练习", title: "今天从一道新题开始", detail: `题库共 ${problemCount} 道题，可以按难度和题型挑选。`,
+    action: "去选题", href: "/student/problems",
+  } : {
+    label: "自主练习", title: "暂时没有可练习的题目", detail: "等老师添加新题后再来看看。", action: "查看任务记录", href: "/student/assignments",
+  };
+}
+
+export function StudentToday(props: TodayProps) {
+  const { tasks, review } = props;
+  const focus = focusFor(props);
+  const task = tasks.examBlocked ? undefined : tasks.next[0];
+  const date = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", month: "long", day: "numeric", weekday: "long",
+  }).format(getServerNow());
+  return (
+    <section aria-label="学习待办" className={styles.today}>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <PageHeading kind="practice">今日学习</PageHeading>
+          <span className="text-sm text-ink-600">{date}</span>
+        </div>
+        {!tasks.examBlocked && (
+          <NavigationLink className="text-sm font-bold text-steel" href="/student/assignments">
+            <UiBadge tone={tasks.total ? "accent" : "success"}>{tasks.total ? `${tasks.total} 份待完成` : "暂无待办"}</UiBadge>
+            全部任务 <ChevronRight aria-hidden="true" size={16} />
+          </NavigationLink>
+        )}
+      </div>
+      <div className={tasks.examBlocked ? "" : styles.columns}>
+        <Link className={styles.focus} href={focus.href} data-testid="student-primary-action">
+          <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
+            <UiBadge tone="accent">{task ? "优先完成" : "下一步"}</UiBadge>
+            <span>{focus.label}</span>
+            {task && task.pendingCount > 1 && <span>· {task.pendingCount} 份</span>}
+            {task && task.correctionCount > 0 && <span className="text-clay">· {task.correctionCount} 份待订正</span>}
+          </div>
+          <PageHeading as="h2" size="hero" className={styles.title} title={focus.title}>{focus.title}</PageHeading>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <span>{focus.detail}</span>
+            {task && <TaskDeadline task={task} />}
+          </div>
+          {task && (task.mode === "programming" || task.needsCorrection) && <TaskProgress task={task} />}
+          <span className={styles.action}>{focus.action}<ArrowRight aria-hidden="true" size={18} /></span>
+        </Link>
+        {!tasks.examBlocked && (
+          <div className={`surface ${styles.side}`}>
+            {tasks.next.slice(1).map(other => <TaskLink key={other.mode} task={other} />)}
+            {task && review.resume && (
+              <Link className={styles.resume} href={resumeHref(review.resume)}>
+                <span className="flex items-center gap-1 text-xs font-semibold text-steel">
+                  <UiIcon kind="problem" size={15} />上次未通过的日常编程题
+                </span>
+                <strong className="min-w-0 truncate" title={review.resume.title}>{review.resume.title}</strong>
+                <span className="flex items-center gap-1 text-sm font-bold text-steel">
+                  继续编程 <ArrowRight aria-hidden="true" size={15} />
+                </span>
+              </Link>
+            )}
+            <div className={styles.review}>
+              <NavigationLink href="/student/review" className="inline-flex items-center justify-between gap-2 text-sm font-bold">
+                <UiIcon kind="review" size={17} />错题本 <ChevronRight aria-hidden="true" size={15} />
+              </NavigationLink>
+              <div className={styles.counts}>
+                <Link href="/student/review?status=pending">
+                  <strong className="data-number">{review.pendingProblemCount}</strong>待攻克
+                </Link>
+                <Link href="/student/review?status=revisit">
+                  <strong className="data-number">{review.revisitProblemCount}</strong>建议复习
+                </Link>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function TaskProgress({ task }: { task: StudentTask }) {
+  return (
+    <div className={styles.progress} role="progressbar"
+      aria-label={task.mode === "programming" ? "专项练习完成进度" : "最近一次答对题数"}
+      aria-valuemin={0} aria-valuemax={task.itemCount} aria-valuenow={task.completedCount}>
+      <span style={{ width: `${task.completedCount / task.itemCount * 100}%` }} />
+    </div>
+  );
+}

@@ -111,6 +111,8 @@ export default async function StudentAssignmentDetailPage({ params }: PageProps)
 
 function formatDate(value: Date) {
   return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hourCycle: "h23",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

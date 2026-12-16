@@ -37,9 +37,13 @@ export function useArchive<T>(url: string, { keepWhileReloading = false } = {}) 
   const ready = state?.url === url && state.retry === retry;
   const reload = () => setRetry((r) => r + 1);
   const status = !url ? null : !ready ? (
-    <p role="status" className="p-5 text-sm text-ink-600">
-      正在查询…
-    </p>
+    <div role="status" className="grid min-w-0 gap-2 py-3 text-sm text-ink-600">
+      <span>正在查询…</span>
+      <div aria-hidden="true" className="grid gap-2 motion-safe:animate-pulse">
+        <div className="h-3 w-3/4 rounded bg-steel/10" />
+        <div className="h-3 w-1/2 rounded bg-steel/10" />
+      </div>
+    </div>
   ) : state.error ? (
     <div className="flex flex-wrap items-center gap-3 p-4 text-sm text-red-800" role="alert">
       {state.error}
@@ -49,7 +53,7 @@ export function useArchive<T>(url: string, { keepWhileReloading = false } = {}) 
     </div>
   ) : null;
   const reloading = keepWhileReloading && state?.url === url && state.retry !== retry;
-  return { data: ready || reloading ? state?.data : undefined, status, reload };
+  return { data: ready || reloading ? state?.data : undefined, status, reload, loading: !!url && !ready };
 }
 export function Pager({ page, pages, change }: { page: number; pages: number; change: (n: number) => void }) {
   if (pages <= 1) return null;

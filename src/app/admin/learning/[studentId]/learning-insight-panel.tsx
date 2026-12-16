@@ -48,8 +48,7 @@ export function LearningInsightPanel({
     <section className="surface overflow-hidden">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ink-950/10 p-5">
         <div>
-          <p className="arena-kicker">AI Teacher Brief</p>
-          <h2 className="mt-1 text-xl font-black">AI 学情摘要</h2>
+          <h2 className="text-xl font-black">AI 学情摘要</h2>
           <p className="mt-1 text-xs font-bold text-ink-600">
             只发送聚合统计，不发送学生代码、隐藏测试点或 AI 对话。
           </p>

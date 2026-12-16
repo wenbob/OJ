@@ -1,13 +1,52 @@
 "use client";
 
-import Editor from "@monaco-editor/react";
-import { useState } from "react";
+import Editor, { loader, type Monaco } from "@monaco-editor/react";
+import { useEffect, useState } from "react";
+import { version } from "monaco-editor/package.json";
+
+const vs = "/vendor/monaco/" + version + "/vs";
+type AmdLoader = {
+  config: (config: { paths: { vs: string } }) => void;
+  (modules: string[], resolve: (module: Monaco | { m: Monaco }) => void, reject: () => void): void;
+};
+function isAmdLoader(value: unknown): value is AmdLoader {
+  return typeof value === "function" && "config" in value && typeof value.config === "function";
+}
+
+let localEditor: Promise<void> | undefined;
+
+// Load the AMD entry ourselves. The wrapper's cancelable loader leaves an
+// unhandled rejection if a script fails, even if its caller catches the error.
+function loadEditor() {
+  if (localEditor) return localEditor;
+  localEditor = new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = vs + "/loader.js";
+    script.onerror = () => reject(new Error("编辑器加载失败"));
+    script.onload = () => {
+      try {
+        const amd: unknown = Reflect.get(window, "require");
+        if (!isAmdLoader(amd)) return reject(new Error("编辑器初始化失败"));
+        amd.config({ paths: { vs } });
+        amd(["vs/editor/editor.main"], module => {
+          const monaco = "m" in module ? module.m : module;
+          if (!monaco?.editor) return reject(new Error("编辑器资源不完整"));
+          loader.config({ monaco, paths: { vs } });
+          resolve();
+        }, () => reject(new Error("编辑器模块加载失败")));
+      } catch (error) { reject(error); }
+    };
+    document.head.appendChild(script);
+  });
+  return localEditor;
+}
 
 export type CodeEditorProps = {
   value: string;
   onChange: (value: string) => void;
   language?: string;
   height?: string;
+  readOnly?: boolean;
 };
 
 const defaultFontSize = 14;
@@ -34,8 +73,22 @@ export default function CodeEditor({
   onChange,
   language = "cpp",
   height = "460px",
+  readOnly = false,
 }: CodeEditorProps) {
   const [fontSize, setFontSize] = useState(readInitialFontSize);
+
+  const [state, setState] = useState<"loading" | "ready" | "fallback">("loading");
+  useEffect(() => {
+    let active = true;
+    const fail = () => {
+      if (active) setState(current => current === "loading" ? "fallback" : current);
+    };
+    const timer = window.setTimeout(fail, 10000);
+    loadEditor().then(() => {
+      if (active) setState(current => current === "loading" ? "ready" : current);
+    }).catch(fail);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, []);
 
   function updateFontSize(nextFontSize: number) {
     const safeFontSize = Math.min(
@@ -79,7 +132,16 @@ export default function CodeEditor({
           </button>
         </div>
       </div>
-      <Editor
+      {state === "fallback" ? (
+        <>
+          <p className="bg-amber-50 p-2 text-xs text-amber-900" role="status">编辑器未能加载，已保留当前内容。可直接在基础输入框继续作答，无需刷新。</p>
+          <textarea className="block w-full resize-y bg-[#1e1e1e] p-3 font-mono text-stone-100"
+            aria-label="基础代码输入" spellCheck={false} autoComplete="off" autoCorrect="off" autoCapitalize="off"
+            style={{ height, fontSize }} value={value} onChange={event => onChange(event.target.value)} readOnly={readOnly} />
+        </>
+      ) : state === "loading" ? (
+        <div className="grid place-items-center text-sm text-stone-300" style={{ height }}>编辑器加载中…</div>
+      ) : <Editor
         height={height}
         language={language}
         loading={
@@ -89,7 +151,9 @@ export default function CodeEditor({
         }
         onChange={(nextValue) => onChange(nextValue ?? "")}
         options={{
+          ariaLabel: "Editor content",
           fontSize,
+          readOnly,
           fontFamily: "Consolas, Monaco, 'Courier New', monospace",
           minimap: { enabled: false },
           scrollBeyondLastLine: false,
@@ -125,7 +189,7 @@ export default function CodeEditor({
         }}
         theme="vs-dark"
         value={value}
-      />
+      />}
     </div>
   );
 }

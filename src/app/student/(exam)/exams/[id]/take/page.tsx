@@ -5,12 +5,14 @@ import { ProblemContentSection as ProblemSection } from "@/components/ProblemCon
 import { notFound, redirect } from "next/navigation";
 import { CopyProblemButton } from "@/components/CopyProblemButton";
 import { ExamCountdown } from "@/components/ExamCountdown";
+import { ExamGroupStatus } from "@/components/ExamAnswerSession";
 import { ExamExitGuard } from "@/components/ExamExitGuard";
 import { ExamSubmitButton } from "@/components/ExamSubmitButton";
 import { NavigationLink } from "@/components/NavigationLink";
 import { ObjectiveProblemContent } from "@/components/ObjectiveProblemContent";
 
 import { ProblemSamples } from "@/components/ProblemSamples";
+import { ProblemWorkspace } from "@/components/ProblemWorkspace";
 import { ProblemSubmitForm } from "@/components/ProblemSubmitForm";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -25,6 +27,7 @@ import {
 } from "@/lib/objectiveProblem";
 import { getDisplaySamples } from "@/lib/problemSamples";
 import { studentExamAccess } from "@/lib/examAudience";
+import { getNextExamProblemHref } from "@/lib/nextProblem";
 import { prisma } from "@/lib/prisma";
 import { getDefaultCppTemplate } from "@/lib/settings";
 
@@ -92,7 +95,7 @@ export default async function StudentExamTakePage({
     null;
 
   const problemIds = exam.problems.map((item) => item.problemId);
-  const [latestSubmissions, defaultCodeTemplate, aiCooldownSeconds] =
+  const [latestSubmissions, defaultCodeTemplate, aiCooldownSeconds, savedAnswers] =
     await Promise.all([
       prisma.submission.findMany({
         where: {
@@ -101,11 +104,13 @@ export default async function StudentExamTakePage({
           submissionType: "exam",
           problemId: { in: problemIds },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        distinct: ["problemId", "status"],
         select: {
           id: true,
           problemId: true,
           status: true,
+          code: exam.examType === "objective",
           passedCount: true,
           totalCount: true,
           runtimeMs: true,
@@ -114,6 +119,9 @@ export default async function StudentExamTakePage({
       }),
       getDefaultCppTemplate(),
       getAiCooldownSeconds("programming", "student"),
+      exam.examType === "objective" ? prisma.objectiveExamAnswer.findMany({
+        where: { examRecordId: checkedRecord.id }, select: { problemId: true, code: true },
+      }) : [],
     ]);
 
   const latestByProblem = new Map<number, (typeof latestSubmissions)[number]>();
@@ -127,20 +135,35 @@ export default async function StudentExamTakePage({
     }
   });
 
+  const savedByProblem = new Map(savedAnswers.map(row => [row.problemId, row.code]));
+  const groups = exam.examType === "objective" ? exam.problems.map(item => {
+    const items = parseObjectiveItems(item.snapshotObjectiveItems ?? item.problem.objectiveItems);
+    return {
+      problemId: item.problemId,
+      count: items.length,
+      labels: items.map(question => question.options.map(option => option.label)),
+      saved: savedByProblem.get(item.problemId) ?? null,
+      previous: latestByProblem.get(item.problemId)?.code ?? null,
+    };
+  }) : [];
+  const serverNow = new Date().toISOString();
   const selectedItem =
     exam.problems.find((item) => item.problemId === requestedProblemId) ??
     exam.problems[0];
   const selectedProblem = selectedItem?.problem;
+  const nextProblemHref = selectedProblem
+    ? getNextExamProblemHref(user.role, exam, selectedProblem.id)
+    : undefined;
   const selectedLatest = selectedProblem
     ? latestByProblem.get(selectedProblem.id)
     : null;
   const selectedProblemType = normalizeProblemType(
-    selectedProblem?.problemType,
+    selectedItem?.snapshotProblemType ?? selectedProblem?.problemType,
   );
   const objectiveItems =
     selectedProblem && selectedProblemType === "objective"
       ? getPublicObjectiveItems(
-          parseObjectiveItems(selectedProblem.objectiveItems),
+          parseObjectiveItems(selectedItem?.snapshotObjectiveItems ?? selectedProblem.objectiveItems),
         )
       : [];
   const samples = selectedProblem
@@ -159,88 +182,86 @@ export default async function StudentExamTakePage({
   return (
     <>
       <ExamExitGuard examId={exam.id} />
-      <section className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="arena-kicker">
-            Taking Exam
-          </p>
-          <PageHeading kind="exam" className="mt-2">{exam.title}</PageHeading>
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <ProblemTypeBadge type={exam.examType} />
-            <p className="text-sm font-semibold text-ink-600">
-              {exam.durationMin
-                ? `考试时长：${exam.durationMin} 分钟`
-                : "不限时"}
+      <div className="ws-exam-top">
+        <section className="mb-6 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="arena-kicker">
+              Taking Exam
             </p>
+            <PageHeading kind="exam" className="mt-2">{exam.title}</PageHeading>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <ProblemTypeBadge type={exam.examType} />
+              <p className="text-sm font-semibold text-ink-600">
+                {exam.durationMin
+                  ? `考试时长：${exam.durationMin} 分钟`
+                  : "不限时"}
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <ExamCountdown
-            endAt={endAt}
-            examId={exam.id}
-            serverNow={new Date().toISOString()}
-          />
-          {exam.examType === "objective" ? (
-            <span className="border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
-              选择判断考试请使用“提交答案”确认交卷
-            </span>
-          ) : (
-            <ExamSubmitButton examId={exam.id} />
-          )}
-        </div>
-      </section>
+          <div className="flex flex-wrap items-center gap-3">
+            <ExamCountdown
+              endAt={endAt}
+              examId={exam.id}
+              serverNow={serverNow}
+            />
+            {exam.examType === "objective" ? (
+              <span className="border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
+                切题自动暂存，“提交答案”会交整张试卷。超时按服务器已保存的答案计分。
+              </span>
+            ) : (
+              <ExamSubmitButton examId={exam.id} />
+            )}
+          </div>
+        </section>
 
-      {showProblemTabs && selectedProblem ? (
-        <nav
-          aria-label="考试题目切换"
-          className="surface mb-6"
-          data-exam-problem-tabs
-        >
-          <div className="exam-problem-tabs-track">
-            {exam.problems.map((item, index) => {
-              const latest = latestByProblem.get(item.problemId);
-              const active = item.problemId === selectedProblem.id;
-              const isProgramming =
-                normalizeProblemType(
-                  item.snapshotProblemType ?? item.problem.problemType,
-                ) === "programming";
-              const isAccepted =
-                isProgramming && acceptedProblemIds.has(item.problemId);
-              const statusLabel = isAccepted
-                ? "已通过"
-                : latest
-                  ? isProgramming
-                    ? "未通过"
-                    : "已作答"
-                  : "未提交";
-              return (
-                <NavigationLink
-                  aria-current={active ? "page" : undefined}
-                  className={`exam-problem-tab ${
-                    isAccepted ? "is-accepted" : "problem-hover-incomplete"
-                  } ${active ? "is-active" : ""}`}
-                  href={`/student/exams/${exam.id}/take?problemId=${item.problemId}`}
-                  key={item.id}
-                  pendingLabel={`正在打开第 ${index + 1} 题`}
-                  contentClassName="exam-problem-tab-content"
-                >
-                  <span className="exam-problem-tab-index">{index + 1}</span>
-                  <span className="exam-problem-tab-title">
-                    {item.snapshotTitle ?? item.problem.title}
-                  </span>
-                  <span className="exam-problem-tab-status">{statusLabel}</span>
-                </NavigationLink>
-              );
-            })}
-          </div>
-        </nav>
-      ) : null}
+        {showProblemTabs && selectedProblem ? (
+          <nav
+            aria-label="考试题目切换"
+            className="surface mb-6"
+            data-exam-problem-tabs
+          >
+            <div className="exam-problem-tabs-track">
+              {exam.problems.map((item, index) => {
+                const latest = latestByProblem.get(item.problemId);
+                const active = item.problemId === selectedProblem.id;
+                const isProgramming =
+                  normalizeProblemType(
+                    item.snapshotProblemType ?? item.problem.problemType,
+                  ) === "programming";
+                const isAccepted =
+                  isProgramming && acceptedProblemIds.has(item.problemId);
+                const statusLabel = groups[index]
+                  ? <ExamGroupStatus group={groups[index]} />
+                  : isAccepted ? "已通过" : latest ? "未通过" : "未提交";
+                return (
+                  <NavigationLink
+                    aria-current={active ? "page" : undefined}
+                    className={`exam-problem-tab ${
+                      isAccepted ? "is-accepted" : "problem-hover-incomplete"
+                    } ${active ? "is-active" : ""}`}
+                    href={`/student/exams/${exam.id}/take?problemId=${item.problemId}`}
+                    key={item.id}
+                    pendingLabel={`正在打开第 ${index + 1} 题`}
+                    contentClassName="exam-problem-tab-content"
+                  >
+                    <span className="exam-problem-tab-index">{index + 1}</span>
+                    <span className="exam-problem-tab-title">
+                      {item.snapshotTitle ?? item.problem.title}
+                    </span>
+                    <span className="exam-problem-tab-status">{statusLabel}</span>
+                  </NavigationLink>
+                );
+              })}
+            </div>
+          </nav>
+        ) : null}
+      </div>
 
       {selectedProblem ? (
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,58fr)_minmax(420px,42fr)]">
+        <ProblemWorkspace accountId={user.id} role={user.role} problemId={selectedProblem.id}>
           <article className="surface min-w-0 p-5 md:p-6">
             <div className="flex flex-wrap items-center gap-3">
-              <PageHeading as="h2" kind="problem">{selectedProblem.title}</PageHeading>
+              <PageHeading as="h2" kind="problem">{selectedItem?.snapshotTitle ?? selectedProblem.title}</PageHeading>
               <UiBadge tone="neutral">{selectedProblem.difficulty}</UiBadge>
               <UiBadge tone="neutral">{selectedProblem.category || "未分类"}</UiBadge>
               <ProblemTypeBadge type={selectedProblemType} />
@@ -252,7 +273,7 @@ export default async function StudentExamTakePage({
                 inputDescription={selectedProblem.inputDescription}
                 outputDescription={selectedProblem.outputDescription}
                 samples={samples}
-                title={selectedProblem.title}
+                title={selectedItem?.snapshotTitle ?? selectedProblem.title}
                 problemType={selectedProblemType}
                 objectiveItems={objectiveItems}
               />
@@ -282,7 +303,7 @@ export default async function StudentExamTakePage({
             )}
           </article>
 
-          <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:sticky xl:top-6 xl:self-start">
+          <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:self-start">
             {selectedLatest ? (
               <section className="surface p-5">
                 <h2 className="text-lg font-black">本题最近一次考试提交</h2>
@@ -307,6 +328,8 @@ export default async function StudentExamTakePage({
               </section>
             ) : null}
             <ProblemSubmitForm
+              nextProblemHref={nextProblemHref}
+              objectiveItems={objectiveItems}
               draftContext={{ userId: user.id, role: user.role, scope: "exam", examId: exam.id }}
               aiCooldownSeconds={aiCooldownSeconds ?? undefined}
               aiEnabled={
@@ -322,6 +345,8 @@ export default async function StudentExamTakePage({
               detailHrefBase="/student/submissions"
               examId={exam.id}
               examEndsAt={endAt}
+              examServerNow={serverNow}
+              examGroups={groups}
               fromSubmissionId={
                 Number.isInteger(fromSubmissionId)
                   ? fromSubmissionId
@@ -333,7 +358,7 @@ export default async function StudentExamTakePage({
               refreshOnSuccess
             />
           </aside>
-        </div>
+        </ProblemWorkspace>
       ) : (
         <section className="surface p-10 text-center text-sm font-semibold text-ink-600">
           <AcademyEmptyState compact icon="exam" title="该考试暂未添加题目" description="当前没有可显示的考试题目。" />

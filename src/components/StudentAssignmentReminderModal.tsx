@@ -234,7 +234,7 @@ export function StudentAssignmentReminderModal({
               className="mt-3 max-w-xl text-sm font-semibold leading-6 text-ink-600"
               id="pending-assignment-reminder-description"
             >
-              当前共有 {assignments.length} 份任务待完成。老师已经为你安排好训练，请先前往专项练习页面。
+              还有 {assignments.length} 份编程专项待完成。进入专项练习页也能查看客观题复习单和小测。
             </p>
           </div>
         </header>
@@ -298,6 +298,8 @@ export function StudentAssignmentReminderModal({
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hourCycle: "h23",
     hour: "2-digit",
     minute: "2-digit",
     month: "2-digit",

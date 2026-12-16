@@ -1,3 +1,4 @@
+import { checkExamAttempt, ExamAnswerError, finalizeObjectiveExamAnswers, type ExamAnswer } from "@/lib/objectiveExamAnswers";
 import type { Prisma } from "@prisma/client";
 import {
   getObjectiveSubmissionScore,
@@ -6,6 +7,8 @@ import {
 } from "@/lib/objectiveProblem";
 import { studentExamAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
+import { getExamEndAt, isExamExpired } from "@/lib/examClock";
+export { getExamEndAt, isExamExpired, isExamSubmissionOnTime } from "@/lib/examClock";
 import { runExamRecordSerialized } from "@/lib/examStartLock";
 
 type DbClient = typeof prisma | Prisma.TransactionClient;
@@ -24,37 +27,6 @@ export type ExamScoreResult = {
   totalScore: number;
   problemResults: ExamProblemScore[];
 };
-
-export function getExamEndAt(startedAt: Date, durationMin: number | null) {
-  if (!durationMin) return null;
-  return new Date(startedAt.getTime() + durationMin * 60 * 1000);
-}
-
-export function isExamExpired({
-  durationMin,
-  now = new Date(),
-  startedAt,
-}: {
-  durationMin: number | null;
-  now?: Date;
-  startedAt: Date;
-}) {
-  const endAt = getExamEndAt(startedAt, durationMin);
-  return endAt ? now.getTime() >= endAt.getTime() : false;
-}
-
-export function isExamSubmissionOnTime({
-  createdAt,
-  durationMin,
-  startedAt,
-}: {
-  createdAt: Date;
-  durationMin: number | null;
-  startedAt: Date;
-}) {
-  const endAt = getExamEndAt(startedAt, durationMin);
-  return !endAt || createdAt.getTime() < endAt.getTime();
-}
 
 export function selectBestObjectiveSubmission({
   items,
@@ -215,11 +187,17 @@ export async function calculateExamScore({
 }
 
 export async function finishExamRecord({
+  answers = [],
+  attempt,
+  receivedAt = new Date(),
   examId,
   status,
   userId,
 }: {
   examId: number;
+  answers?: ExamAnswer[];
+  attempt?: string;
+  receivedAt?: Date;
   status: "submitted" | "expired";
   userId: number;
 }) {
@@ -238,12 +216,26 @@ export async function finishExamRecord({
         throw new Error("考试记录不存在");
       }
 
+      await checkExamAttempt(tx, record.id, attempt);
       if (record.status !== "in_progress") return record;
 
       const exam = await tx.exam.findUnique({
         where: { id: examId },
-        select: { durationMin: true },
+        select: { durationMin: true, examType: true, status: true, archivedAt: true },
       });
+
+      if (answers.length && exam?.examType !== "objective") {
+        throw new ExamAnswerError(400, "只能为选择判断考试提交题组答案");
+      }
+      if (exam?.examType === "objective") {
+        const expired = status === "expired" || exam.status !== "published" || exam.archivedAt ||
+          isExamExpired({ startedAt: record.startedAt, durationMin: exam.durationMin, now: receivedAt });
+        if (expired) status = "expired";
+        if (answers.length && !expired && !await tx.exam.findFirst({
+          where: { id: examId, ...studentExamAccess(userId) }, select: { id: true },
+        })) throw new ExamAnswerError(404, "考试不可用");
+        await finalizeObjectiveExamAnswers(tx, record, exam.durationMin, expired ? [] : answers, receivedAt);
+      }
 
       const score = await calculateExamScore({
         db: tx,
@@ -274,7 +266,7 @@ export async function settleStudentExamsForLoginAndRotateSession(
     prisma.$transaction(async (tx) => {
       const records = await tx.examRecord.findMany({
         where: { status: "in_progress", userId },
-        include: { exam: { select: { durationMin: true, status: true } } },
+        include: { exam: { select: { durationMin: true, status: true, examType: true } } },
         orderBy: [{ startedAt: "desc" }, { id: "desc" }],
       });
       const resumableRecords = records.filter(
@@ -303,6 +295,9 @@ export async function settleStudentExamsForLoginAndRotateSession(
           continue;
         }
 
+        if (record.exam.examType === "objective") {
+          await finalizeObjectiveExamAnswers(tx, record, record.exam.durationMin, [], new Date());
+        }
         const score = await calculateExamScore({
           db: tx,
           examId: record.examId,

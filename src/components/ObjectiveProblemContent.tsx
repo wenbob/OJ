@@ -26,7 +26,7 @@ export function ObjectiveProblemContent({
         <div>
           <h2 className="text-xl font-black">选择判断题</h2>
           <p className="mt-1 text-sm font-semibold text-ink-600">
-            按题号顺序作答，答案输入区每行填写一个选项字母。
+            可在答题卡点选，也可按题号逐行批量输入。
           </p>
         </div>
         <span className="text-sm font-black text-clay">
@@ -36,7 +36,7 @@ export function ObjectiveProblemContent({
 
       <div className="divide-y divide-ink-950/10">
         {items.map((item, index) => (
-          <article className="py-6" key={`${index}-${item.stem}`}>
+          <article data-question-number={index + 1} className="py-6" key={`${index}-${item.stem}`}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm font-black uppercase tracking-[0.12em] text-steel">
                 第 {index + 1} 题 · {item.kind === "judge" ? "判断题" : "单选题"}

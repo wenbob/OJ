@@ -52,10 +52,12 @@ type AssignmentItem = {
 };
 
 export function AssignmentHistory({
+  operator,
   activeProblemIds,
   assignments,
   categories,
 }: {
+  operator: string;
   activeProblemIds: number[];
   assignments: AssignmentItem[];
   categories: string[];
@@ -149,7 +151,7 @@ export function AssignmentHistory({
     try {
       const response = await fetch(`/api/admin/learning/assignments/${id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-OJ-Staff": operator },
         body: JSON.stringify(body),
       });
       const data = await response.json().catch(() => ({}));
@@ -202,7 +204,7 @@ export function AssignmentHistory({
     try {
       const response = await fetch(
         `/api/admin/learning/assignments/${item.id}`,
-        { method: "DELETE" },
+        { method: "DELETE", headers: { "X-OJ-Staff": operator } },
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? "专项练习删除失败");
@@ -229,10 +231,9 @@ export function AssignmentHistory({
   return (
     <section className="surface overflow-hidden">
       <div className="border-b border-ink-950/10 p-5">
-        <p className="arena-kicker">Assignment History</p>
-        <h2 className="mt-1 text-xl font-black">专项练习记录</h2>
+        <h2 className="text-xl font-black">专项练习记录</h2>
         <p className="mt-1 text-xs font-bold text-ink-600">
-          进行中任务可统一编辑题目、题序和说明；归档后可永久删除。
+          进行中可编辑题目、题序和说明。归档后可永久删除。
         </p>
       </div>
       {error ? (

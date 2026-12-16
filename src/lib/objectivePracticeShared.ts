@@ -22,6 +22,10 @@ export type PracticeDraft = {
   items: PracticeSource[];
 };
 
+export type IndividualPracticeDraft = Omit<PracticeDraft, "items"> & {
+  individual: { studentId: number; items: PracticeSource[] }[];
+};
+
 export type PracticePreview = {
   revision: string;
   students: PracticeStudent[];

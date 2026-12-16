@@ -29,13 +29,17 @@ import { FilterButton } from "./FilterChip";
 import { AttemptTimeline } from "./AttemptTimeline";
 import { archiveUrl, Choice, levels, Pager, useArchive } from "./ArchiveTools";
 import { LearningStages } from "./LearningStages";
+import { useTrainingDraft } from "./useTrainingDraft";
 import { PersonalTraining } from "./PersonalTraining";
 import { LearningTracking } from "./LearningTracking";
 import { ObjectivePracticeHistory } from "./ObjectivePracticeBuilder";
 import { PageHeading } from "./PageHeading";
 
 type Base = "/admin" | "/teacher" | "/student";
-type Props = { studentId: number; username: string; basePath: Base; children?: ReactNode };
+type Props = { studentId: number; username: string; children?: ReactNode } & (
+  | { basePath: "/admin" | "/teacher"; staffId: number }
+  | { basePath: "/student"; staffId?: undefined }
+);
 const views = {
   overview: "学情概览",
   archive: "做题档案",
@@ -91,10 +95,10 @@ function RepeatMinimum({ value, change }: { value: number; change: (min: string)
   );
 }
 
-export function LearningWorkspace({ studentId, username, basePath, children }: Props) {
+export function LearningWorkspace({ studentId, username, staffId, basePath, children }: Props) {
   const staff = basePath !== "/student";
   const params = useSearchParams();
-  const [selection, select] = useState<Pick[]>([]);
+  const { selection, select, draft } = useTrainingDraft(staffId, basePath, studentId);
   const [pending, busy] = useState<"practice" | "distribution" | null>(null);
   const [version, refresh] = useState(0);
   const [resetKey, resetInputs] = useState(0);
@@ -108,6 +112,15 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
   const also = (filters.alsoIssue || "").split(",").filter(Boolean);
   const repeat = filters.issue === "repeat" || also.includes("repeat");
   if (filters.min) filters.min = String(repeatThreshold(filters.min));
+  const advanced: [string, string][] = [
+    ["source", Object.hasOwn(sourceLabels, filters.source) ? sourceLabels[filters.source as keyof typeof sourceLabels] : ""],
+    ["from", filters.from && filters.from + " 起"],
+    ["to", filters.to && filters.to + " 止"],
+    ["reason", filters.reason && "错因 · " + filters.reason],
+    ["first", filters.first === "1" ? "首次有效作答就错" : ""],
+    ["multiple", filters.multiple === "1" && !repeat ? "反复错 ≥ " + repeatThreshold(filters.min) + " 次" : ""],
+    ["sort", filters.sort === "errors" ? "错误最多优先" : ""],
+  ];
   const set = (next: ArchiveFilters = {}, tab = view, clear = false) => {
     const q = new URLSearchParams(params.toString());
     if (clear) {
@@ -121,6 +134,9 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
     if (tab === view) window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
   };
+  const sourceControl = (
+    <Choice label="作答来源" options={sourceLabels} value={filters.source} onChange={(source) => set({ source })} />
+  );
   const list = useArchive<ArchiveList>(
     view === "archive" ? archiveUrl("archive", studentId, { ...filters, version }) : "",
     { keepWhileReloading: true },
@@ -143,22 +159,18 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
   }
   return (
     <div className="min-w-0">
-      {view !== "overview" && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <PageHeading kind="learning">{staff ? username + " 的学情" : "我的学习档案"}</PageHeading>
-          <Link
-            className="text-sm font-bold text-steel"
-            href={
-              staff ? basePath + "/learning?window=" + (params.get("window") || "30d") : "/student/review"
-            }
-          >
-            ← {staff ? "返回学情看板" : "返回错题本"}
-          </Link>
-        </div>
-      )}
-      <nav className="mb-5 flex flex-wrap gap-2" aria-label="学习档案栏目">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <PageHeading kind="learning">{staff ? username + " 的学情" : "我的学习档案"}</PageHeading>
+        <Link
+          className="text-sm font-bold text-steel"
+          href={staff ? basePath + "/learning?window=" + (params.get("window") || "30d") : "/student/review"}
+        >
+          ← {staff ? "返回学情看板" : "返回错题本"}
+        </Link>
+      </div>
+      <nav className="mb-3 flex flex-wrap gap-2" aria-label="学习档案栏目">
         {tabs.map(([key, name]) => (
-          <FilterButton key={key} disabled={!!pending} active={view === key} onClick={() => go(key)}>
+          <FilterButton key={key} disabled={!!pending || (key === "training" && !draft.ready)} active={view === key} onClick={() => go(key)}>
             <span>{name}</span>
             {key === "training" && selection.length > 0 && <b> · {selection.length}</b>}
           </FilterButton>
@@ -166,18 +178,15 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
       </nav>
       {view === "overview" && children}
       {(view === "archive" || view === "diagnose") && (
-        <div className="grid min-w-0 gap-4">
+        <div className={staff ? "grid min-w-0 gap-3 [&>section]:!my-0" : "grid min-w-0 gap-4"}>
           {view === "archive" && staff && (
             <LearningStages studentId={studentId} onChange={() => refresh((x) => x + 1)} />
           )}
-          <section className="surface grid min-w-0 gap-4 p-4 sm:p-5">
+          <section className={staff ? "surface grid min-w-0 gap-3 p-3 sm:p-4" : "surface grid min-w-0 gap-4 p-4 sm:p-5"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="arena-kicker">{view === "archive" ? "Practice history" : "Review signals"}</p>
-                <h2 className="mt-1 text-xl font-black">
-                  {view === "archive" ? "检索历史作答" : "从记录找线索"}
-                </h2>
-              </div>
+              <h2 className="text-xl font-black">
+                {view === "archive" ? "检索历史作答" : "从记录找线索"}
+              </h2>
               <button className="text-sm font-bold text-steel" onClick={() => set({}, view, true)}>
                 清空筛选
               </button>
@@ -204,7 +213,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                 检索
               </button>
             </form>
-            <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            <div className={staff ? "grid min-w-0 grid-cols-2 gap-2 md:grid-cols-5" : "grid min-w-0 grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6"}>
               <Choice
                 label="题型"
                 options={kindLabels}
@@ -223,12 +232,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                 value={filters.level}
                 onChange={(level) => set({ level })}
               />
-              <Choice
-                label="作答来源"
-                options={sourceLabels}
-                value={filters.source}
-                onChange={(source) => set({ source })}
-              />
+              {!staff && sourceControl}
               <Choice
                 label="错误经历"
                 options={errorFilters}
@@ -243,20 +247,14 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
               />
             </div>
             <details
-              open={
-                !!(
-                  filters.from ||
-                  filters.to ||
-                  filters.reason ||
-                  filters.multiple ||
-                  filters.first ||
-                  repeat ||
-                  filters.sort
-                )
-              }
+              key={resetKey}
+              open={repeat || (!staff && !!(filters.from || filters.to || filters.multiple || filters.first || filters.sort))}
             >
-              <summary className="cursor-pointer text-sm font-bold text-steel">日期、错因与重复次数</summary>
+              <summary className="cursor-pointer text-sm font-bold text-steel">
+                {staff && <span>作答来源、</span>}<span>日期、错因与重复次数</span>
+              </summary>
               <div className="mt-3 grid min-w-0 gap-3 text-xs font-bold sm:grid-cols-2 lg:grid-cols-4">
+                {staff && sourceControl}
                 {["from", "to"].map((key, i) => (
                   <label key={key}>
                     {i ? "结束日期" : "开始日期"}（北京时间）
@@ -303,40 +301,53 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                 <RepeatMinimum key={resetKey} value={repeatThreshold(filters.min)} change={(min) => set({ min })} />
               </div>
             </details>
-            {also.map((key) => (
-              <button
-                key={key}
-                className="justify-self-start text-sm font-bold text-clay"
-                onClick={() => set({ alsoIssue: also.filter((k) => k !== key).join(",") })}
-              >
-                同时满足 · {errorFilters[key as keyof typeof errorFilters] || key} ×
-              </button>
-            ))}
-            {groups.map((name) => (
-              <button
-                key={name}
-                className="justify-self-start text-sm font-bold text-clay"
-                onClick={() => set({ groupTopics: groups.length > 1 ? JSON.stringify(groups.filter((t) => t !== name)) : "" })}
-              >
-                知识点或分类 · {name || "未分类"} ×
-              </button>
-            ))}
-            {filters.withError && (
-              <button
-                className="justify-self-start text-sm font-bold text-clay"
-                onClick={() => set({ withError: "" })}
-              >
-                仅范围内曾错 ×
-              </button>
-            )}
-            {filters.topic && (
-              <button
-                className="justify-self-start text-sm font-bold text-clay"
-                onClick={() => set({ topic: "" })}
-              >
-                知识点或分类 · {filters.topic} ×
-              </button>
-            )}
+            <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden [&>button]:max-w-full [&>button]:rounded-md [&>button]:bg-clay/10 [&>button]:px-2 [&>button]:py-1.5 [&>button]:[overflow-wrap:anywhere]">
+              {staff && advanced.map(([key, label]) => label && (
+                <button
+                  type="button"
+                  key={"active-" + key}
+                  className="text-sm font-bold text-clay"
+                  onClick={() => set({ [key]: "" })}
+                >
+                  {label} ×
+                </button>
+              ))}
+              {staff && repeat && <UiBadge tone="warning">反复错 ≥ {repeatThreshold(filters.min)} 次</UiBadge>}
+              {also.map((key) => (
+                <button
+                  key={key}
+                  className="justify-self-start text-sm font-bold text-clay"
+                  onClick={() => set({ alsoIssue: also.filter((k) => k !== key).join(",") })}
+                >
+                  同时满足 · {errorFilters[key as keyof typeof errorFilters] || key} ×
+                </button>
+              ))}
+              {groups.map((name) => (
+                <button
+                  key={"group-" + name}
+                  className="justify-self-start text-sm font-bold text-clay"
+                  onClick={() => set({ groupTopics: groups.length > 1 ? JSON.stringify(groups.filter((t) => t !== name)) : "" })}
+                >
+                  知识点或分类 · {name || "未分类"} ×
+                </button>
+              ))}
+              {filters.withError && (
+                <button
+                  className="justify-self-start text-sm font-bold text-clay"
+                  onClick={() => set({ withError: "" })}
+                >
+                  仅范围内曾错 ×
+                </button>
+              )}
+              {filters.topic && (
+                <button
+                  className="justify-self-start text-sm font-bold text-clay"
+                  onClick={() => set({ topic: "" })}
+                >
+                  知识点或分类 · {filters.topic} ×
+                </button>
+              )}
+            </div>
             <p className="text-xs leading-5 text-ink-600">
               按编程整题和客观小题计数。阶段按作答日期匹配，题目级别可由题库信息推断。漏答和格式待核单列。首次、通过及最近结果保留全部历史。
             </p>
@@ -372,12 +383,12 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                       </FilterButton>
                     ))}
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className={staff ? "sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#f5efe2] py-2" : "flex flex-wrap items-center justify-between gap-2"}>
                     <span className="text-sm font-bold">
-                      匹配 {list.data.total} 道 · 下方次数按筛选范围显示
+                      匹配 {list.data.total} 道<span className="hidden sm:inline"> · 下方次数按筛选范围显示</span>
                     </span>
                     {staff && (
-                      <button className="btn btn-primary" onClick={() => go("training")}>
+                      <button className="btn btn-primary" disabled={!draft.ready} onClick={() => go("training")}>
                         <LibraryBig size={16} />
                         去组题 · 已选 {selection.length}
                       </button>
@@ -396,6 +407,7 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
                       <RecordCard
                         key={row.anchor}
                         {...{ row, basePath, studentId, toggle }}
+                        ready={draft.ready}
                         onNoteSaved={staff && filters.reason ? list.reload : undefined}
                         selected={selection.some(
                           (v) => v.problemId === row.problemId && v.caseIndex === row.item,
@@ -460,11 +472,13 @@ export function LearningWorkspace({ studentId, username, basePath, children }: P
           )}
         </div>
       )}
-      {basePath !== "/student" && (
+      {staff && view === "training" && !draft.ready && <p role="status">正在恢复题单…</p>}
+      {basePath !== "/student" && draft.ready && (
         <Activity mode={view === "training" ? "visible" : "hidden"}>
           <PersonalTraining
-            key={JSON.stringify([studentId, params.get("students"), params.get("retest"), params.get("problems")])}
-            {...{ studentId, username, basePath, filters, selection, select, pending, busy }}
+            key={JSON.stringify([basePath, staffId, studentId, params.get("retest"), params.get("problems")])}
+            staffId={staffId}
+            {...{ studentId, username, basePath, filters, selection, select, pending, busy, draft }}
           />
         </Activity>
       )}
@@ -487,6 +501,7 @@ function RecordCard({
   studentId,
   basePath,
   selected,
+  ready,
   toggle,
   related,
   onNoteSaved,
@@ -495,6 +510,7 @@ function RecordCard({
   studentId: number;
   basePath: Base;
   selected: boolean;
+  ready: boolean;
   toggle: (row: ArchiveRow) => void;
   related: () => void;
   onNoteSaved?: () => void;
@@ -503,12 +519,12 @@ function RecordCard({
   const staff = basePath !== "/student";
   return (
     <article className={selected ? "bg-steel/10" : ""}>
-      <div className="flex min-w-0 items-start gap-3 p-4 sm:p-5">
+      <div className="flex min-w-0 items-start gap-3 p-4 [overflow-wrap:anywhere]">
         {staff && (
           <input
             type="checkbox"
             className="mt-1 h-5 w-5 shrink-0 accent-steel"
-            disabled={!row.usable}
+            disabled={!row.usable || !ready}
             checked={selected && row.usable}
             onChange={() => toggle(row)}
             aria-label={"选择 " + titleFor(row)}

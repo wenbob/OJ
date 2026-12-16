@@ -7,33 +7,15 @@ import { RewardsHomeBanner } from "@/components/RewardsPanel";
 import { StatusBadge } from "@/components/StatusBadge";
 import { UiIcon, type UiIconKind } from "@/components/UiIcon";
 import { requirePageUser } from "@/lib/auth";
-import { getStudentLearningReview } from "@/lib/learningReview";
-import { studentExamAccess } from "@/lib/examAudience";
+import { getStudentLearningReviewSummary } from "@/lib/learningReview";
+import { studentExamAccess, studentSubmissionAccess } from "@/lib/examAudience";
 import { prisma } from "@/lib/prisma";
 import { findRankingByUserId, getRankTierProgress, getStudentRankings, type StudentRankingEntry } from "@/lib/ranking";
 import { getPublicSettings } from "@/lib/settings";
 import { getLadderSettingsForRender } from "@/lib/ladderSettings";
 import type { RankTier } from "@/lib/ladderShared";
-import { getAssignmentPublisherLabel, hasIncompleteAssignmentProblems, type PendingAssignmentReminderItem } from "@/lib/studentAssignmentReminder";
-
-const getStudentHomeAssignments = async (userId: number) => {
-  const activeAssignments = await prisma.learningAssignment.findMany({
-    where: { studentId: userId, status: "active" },
-    include: { createdBy: { select: { role: true, username: true } }, problems: { select: { completedAt: true } } },
-    orderBy: { createdAt: "desc" },
-  });
-  const pending = activeAssignments.filter((assignment) => hasIncompleteAssignmentProblems(assignment.problems));
-  const reminderItems: PendingAssignmentReminderItem[] = pending.map((assignment) => ({
-    completedCount: assignment.problems.filter((problem) => problem.completedAt).length,
-    dueAt: assignment.dueAt?.toISOString() ?? null,
-    id: assignment.id,
-    problemCount: assignment.problems.length,
-    publisherLabel: getAssignmentPublisherLabel(assignment.createdBy),
-    title: assignment.title,
-    updatedAt: assignment.updatedAt.toISOString(),
-  }));
-  return { pendingCount: pending.length, recentAssignment: pending[0] ?? null, reminderItems };
-};
+import { getStudentTasks } from "@/lib/studentTasks";
+import { StudentToday } from "@/components/StudentToday";
 
 export default async function StudentHomePage() {
   const user = await requirePageUser("student");
@@ -42,11 +24,11 @@ export default async function StudentHomePage() {
     prisma.problem.count({ where: { archivedAt: null } }),
     prisma.exam.count({ where: { status: "published", archivedAt: null, ...studentExamAccess(user.id) } }),
     getPublicSettings(),
-    getStudentHomeAssignments(user.id),
+    getStudentTasks(user.id),
     getStudentRankings(undefined, ladderSettings.tiers),
-    getStudentLearningReview(user.id),
+    getStudentLearningReviewSummary(user.id),
     prisma.submission.findMany({
-      where: { userId: user.id },
+      where: studentSubmissionAccess(user.id),
       select: { id: true, status: true, submissionType: true, createdAt: true, problem: { select: { title: true } } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 1,
@@ -54,24 +36,29 @@ export default async function StudentHomePage() {
   ]);
   const currentRanking = findRankingByUserId(rankings, user.id);
   const latest = recentSubmissions[0];
+  const reviewLabel = [
+    learningReview.pendingProblemCount && `${learningReview.pendingProblemCount} 道待攻克`,
+    learningReview.revisitProblemCount && `${learningReview.revisitProblemCount} 道建议复习`,
+  ].filter(Boolean).join(" · ");
   return (
     <>
       <StudentAssignmentReminderModal assignments={assignmentData.reminderItems} studentId={user.id} />
-      <section aria-label="今日挑战与天梯前三名" className="training-home-grid">
+      <StudentToday tasks={assignmentData} review={learningReview} problemCount={problemCount} />
+      <section aria-label="我的段位与天梯前三名" className="training-home-grid">
         <StudentChallenge currentRanking={currentRanking} problemCount={problemCount} tiers={ladderSettings.tiers} />
         <HomePodium currentUserId={user.id} rankings={rankings.slice(0, 3)} />
       </section>
       <HomeNotice text={settings.studentNotice} />
-      {assignmentData.recentAssignment ? <PendingAssignment assignmentData={assignmentData} /> : null}
       <RewardsHomeBanner />
       <section aria-label="更多训练入口" className="training-shortcuts surface">
         <HomeQuickLink href="/student/exams" kind="exam" meta={`${examCount} 场已发布`} title="模拟考试" />
-        <HomeQuickLink href="/student/review" kind="review" meta={learningReview.summary.pendingProblemCount ? `${learningReview.summary.pendingProblemCount} 道待攻克` : "复盘，积累进步"} title="错题本" />
+        <HomeQuickLink href="/student/review" kind="review" meta={reviewLabel || "复盘，积累进步"} title="错题本" />
         <HomeQuickLink href="/student/rewards" kind="reward" meta="领取新题奖励" title="我的奖励" />
         <HomeQuickLink href="/student/submissions" kind="submission" meta="查看解题记录" title="最近提交" />
       </section>
       <div className="training-footer">
         <NavigationLink href="/student/assignments"><UiIcon kind="assignment" size={15} />我的专项练习</NavigationLink>
+        {!assignmentData.examBlocked && <NavigationLink href="/student/objective-practice">客观题复习与小测<ArrowRight aria-hidden="true" size={15} /></NavigationLink>}
         <NavigationLink href="/student/exam-submissions">考试提交记录<ArrowRight aria-hidden="true" size={14} /></NavigationLink>
       </div>
       {latest ? (
@@ -89,11 +76,6 @@ function StudentChallenge({ currentRanking, problemCount, tiers }: { currentRank
   const progress = currentRanking ? getRankTierProgress(currentRanking.points, tiers) : null;
   return (
     <div className="training-challenge">
-      <div className="training-challenge-heading">
-        <p className="arena-kicker">One More Challenge</p>
-        <PageHeading className="mt-3" size="hero">今天，挑战下一段位。</PageHeading>
-        <p className="training-challenge-intro">从一道新题开始，让进步看得见。</p>
-      </div>
       <div className="training-rank-identity">
         <NavigationLink aria-label="查看我的天梯段位与排名" className="training-emblem-link" href="/student/leaderboard">
           <RankEmblem className="rank-emblem-home" eager tierTitle={currentRanking?.tierTitle ?? "青铜学徒"} />
@@ -146,23 +128,10 @@ function HomeNotice({ text }: { text: string }) {
   return <section aria-label="首页公告" className="training-notice"><Megaphone aria-hidden="true" size={17} />{expanded ? <details><summary><span className="training-notice-preview">{characters.slice(0, 50).join("").replace(/[\r\n]+/g, " ")}{characters.length > 50 ? "…" : ""}</span><span className="training-notice-expand">展开</span><span className="training-notice-collapse">收起</span><ChevronDown aria-hidden="true" size={14} /></summary><p>{value}</p></details> : <p>{value}</p>}</section>;
 }
 
-function PendingAssignment({ assignmentData }: { assignmentData: Awaited<ReturnType<typeof getStudentHomeAssignments>> }) {
-  const assignment = assignmentData.recentAssignment;
-  if (!assignment) return null;
-  const completed = assignment.problems.filter((problem) => problem.completedAt).length;
-  const total = assignment.problems.length;
-  return <section className="surface training-assignment" aria-labelledby="home-assignment-heading">
-    <UiIcon className="text-steel" kind="assignment" size={26} />
-    <div className="min-w-0 flex-1"><p className="text-xs font-medium text-steel">老师布置的任务 · {assignmentData.pendingCount} 份待完成</p><PageHeading as="h2" className="mt-1" id="home-assignment-heading" size="section">{assignment.title}</PageHeading>{assignment.dueAt ? <p className="mt-1 text-xs text-ink-600">截止 {formatHomeDate(assignment.dueAt)}</p> : null}</div>
-    <div className="training-assignment-progress"><span>已完成 <strong className="data-number">{completed} / {total}</strong> 题</span><div aria-label="专项练习完成进度" aria-valuemax={total} aria-valuemin={0} aria-valuenow={completed} className="academy-progress-track" role="progressbar"><div className="academy-progress-value" style={{ width: `${total ? completed / total * 100 : 0}%` }} /></div></div>
-    <NavigationLink className="btn btn-primary" href={`/student/assignments/${assignment.id}`}>继续练习<ArrowRight aria-hidden="true" size={16} /></NavigationLink>
-  </section>;
-}
-
 function HomeQuickLink({ href, kind, meta, title }: { href: string; kind: UiIconKind; meta: string; title: string }) {
   return <NavigationLink className="training-quick-link" contentAs="div" contentClassName="training-quick-content" href={href}><UiIcon kind={kind} size={23} /><span className="min-w-0 flex-1"><span className="block font-bold">{title}</span><span className="mt-1 block text-xs text-ink-600">{meta}</span></span><ArrowRight aria-hidden="true" className="training-quick-arrow" size={16} /></NavigationLink>;
 }
 
 function formatHomeDate(value: Date) {
-  return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(value);
+  return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(value);
 }

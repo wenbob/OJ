@@ -5,7 +5,7 @@ import { getPublicObjectiveItems, judgeObjectiveSubmission, getObjectiveSubmissi
 import { prisma } from "./prisma";
 import { parsePracticeDraft, PracticeError, resolvePracticeDraft, validId } from "./objectivePracticeSource";
 import type {
-  PracticeAttempt, PracticeDetail, PracticeInfo, PracticeProgress, PracticeReport,
+  PracticeAttempt, PracticeDetail, PracticeInfo, PracticePreview, PracticeProgress, PracticeReport,
 } from "./objectivePracticeShared";
 import type { StaffUser } from "./staffAccess";
 
@@ -51,7 +51,13 @@ async function requireStudent(tx: Tx, id: number) {
   if (await announcementExamBlocked(id, tx)) throw new PracticeError("正在参加正式考试，交卷后再来复习。", 403);
 }
 
-export async function previewOrPublishPractice(staff: StaffUser, input: Input) {
+type Publication =
+  | { preview: PracticePreview; id?: never; previews?: never; revision?: never; ids?: never }
+  | { preview?: never; id: number; previews?: never; revision?: never; ids?: never }
+  | { preview?: never; id?: never; previews: PracticePreview[]; revision: string; ids?: never }
+  | { preview?: never; id?: never; previews?: never; revision?: never; ids: number[] };
+
+export async function previewOrPublishPractice(staff: StaffUser, input: Input): Promise<Publication> {
   const draft = parsePracticeDraft(input);
   const isPreview = input.action === "preview";
   const key = isPreview ? null : requestId(input.requestId);
@@ -63,41 +69,92 @@ export async function previewOrPublishPractice(staff: StaffUser, input: Input) {
       where: { id: staff.id, role: staff.role }, select: { username: true, id: true },
     });
     if (!user) throw new PracticeError("身份已变化，请重新登录", 403);
+    const individual = "individual" in draft;
+    // 首份沿用请求标识，其余用客户端不允许的分隔符派生。全批共用一个内容摘要。
+    const keys = !key ? [] : individual
+      ? draft.individual.map((_, i) => i === 0 ? key : key + ":" + i) : [key];
     const requestHash = createHash("sha256").update(JSON.stringify([staff.id, draft, input.revision])).digest("hex");
+    const sent = (ids: number[]) => individual ? { ids } : { id: ids[0] };
     if (key) {
-      const [existing] = await tx.$queryRaw<{ id: number; requestHash: string }[]>`
-        SELECT id, requestHash FROM ObjectivePractice WHERE requestId=${key}`;
-      if (existing) {
-        if (existing.requestHash !== requestHash) throw new PracticeError("同一请求包含不同内容，请重新预览", 409);
-        return { id: Number(existing.id) };
+      const existing = await tx.$queryRaw<{ id: number; requestId: string; requestHash: string }[]>(Prisma.sql`
+        SELECT id, requestId, requestHash FROM ObjectivePractice WHERE requestId IN (${Prisma.join(keys)})`);
+      if (existing.length) {
+        if (existing.length !== keys.length || existing.some(item => item.requestHash !== requestHash)) {
+          throw new PracticeError("同一请求包含不同内容，请重新预览", 409);
+        }
+        const ids = new Map(existing.map(item => [item.requestId, Number(item.id)]));
+        return sent(keys.map(k => ids.get(k)!));
       }
     }
-    const { preview, rows } = await resolvePracticeDraft(tx, draft, user.id);
-    if (!key) return { preview };
-    if (preview.revision !== input.revision) throw new PracticeError("题目、任务或学生有变化，请重新预览", 409);
+    const { resolved, revision } = await resolvePracticeDraft(tx, draft, user.id);
+    if (!key) return individual ? { previews: resolved.map(r => r.preview), revision } : { preview: resolved[0].preview };
+    if (revision !== input.revision) throw new PracticeError("题目、任务或学生有变化，请重新预览", 409);
     const now = new Date();
     const dueAt = draft.dueAt ? new Date(draft.dueAt) : null;
     if (dueAt && dueAt <= now) throw new PracticeError("任务已经截止", 409);
-    const [saved] = await tx.$queryRaw<{ id: number }[]>`
-      INSERT INTO ObjectivePractice
-        (createdById, createdByName, title, note, mode, itemCount, totalScore, dueAt, createdAt, requestId, requestHash)
-      VALUES (${staff.id}, ${user.username}, ${draft.title}, ${draft.note}, ${draft.mode}, ${rows.length},
-              ${preview.totalScore}, ${dueAt}, ${now}, ${key}, ${requestHash}) RETURNING id`;
-    const id = Number(saved.id);
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO ObjectivePracticeItem
-        (practiceId, position, problemId, problemTitle, itemNumber, sourceSubmissionId, sourceCaseIndex, fingerprint, snapshotObjectiveItem)
-      VALUES ${Prisma.join(rows.map((r, index) => Prisma.sql`
-        (${id}, ${index + 1}, ${r.problemId}, ${r.problemTitle}, ${r.itemNumber}, ${r.sourceSubmissionId},
-         ${r.sourceSubmissionId ? r.itemNumber : null}, ${r.fingerprint}, ${JSON.stringify(r.item)})`))}`);
-    await tx.$executeRaw(Prisma.sql`INSERT INTO ObjectivePracticeRecipient (practiceId, studentId) VALUES
-      ${Prisma.join(draft.studentIds.map(studentId => Prisma.sql`(${id}, ${studentId})`))}`);
-    return { id };
-  }, { timeout: 10000 });
+    const ids = [];
+    for (const [index, { plan, rows, preview }] of resolved.entries()) {
+      const [saved] = await tx.$queryRaw<{ id: number }[]>`
+        INSERT INTO ObjectivePractice
+          (createdById, createdByName, title, note, mode, itemCount, totalScore, dueAt, createdAt, requestId, requestHash)
+        VALUES (${staff.id}, ${user.username}, ${plan.title}, ${plan.note}, ${plan.mode}, ${rows.length},
+                ${preview.totalScore}, ${dueAt}, ${now}, ${keys[index]}, ${requestHash}) RETURNING id`;
+      const id = Number(saved.id);
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO ObjectivePracticeItem
+          (practiceId, position, problemId, problemTitle, itemNumber, sourceSubmissionId, sourceCaseIndex, fingerprint, snapshotObjectiveItem)
+        VALUES ${Prisma.join(rows.map((r, index) => Prisma.sql`
+          (${id}, ${index + 1}, ${r.problemId}, ${r.problemTitle}, ${r.itemNumber}, ${r.sourceSubmissionId},
+           ${r.sourceSubmissionId ? r.itemNumber : null}, ${r.fingerprint}, ${JSON.stringify(r.item)})`))}`);
+      await tx.$executeRaw(Prisma.sql`INSERT INTO ObjectivePracticeRecipient (practiceId, studentId) VALUES
+        ${Prisma.join(plan.studentIds.map(studentId => Prisma.sql`(${id}, ${studentId})`))}`);
+      ids.push(id);
+    }
+    return sent(ids);
+  }, { timeout: "individual" in draft ? 30000 : 10000 });
 }
 
 const cols = Prisma.sql`p.id, p.title, p.mode, p.createdAt, p.dueAt, p.itemCount, p.totalScore`;
 const counts = Prisma.sql`r.attemptCount, r.correctCount, r.score, r.completedAt, r.lastSubmittedAt`;
+
+const pausedPractice = Prisma.sql`EXISTS (
+  SELECT 1 FROM ObjectivePracticeItem i LEFT JOIN Problem b ON b.id=i.problemId
+  WHERE i.practiceId=p.id AND (b.id IS NULL OR b.archivedAt IS NOT NULL OR b.problemType!='objective')
+)`;
+
+type PendingPractice = Pick<Header, "id" | "mode" | "title" | "dueAt" | "itemCount"> & {
+  attemptCount: number;
+  correctCount: number;
+  pendingCount: number;
+  correctionCount: number;
+};
+
+// Count the full inbox, returning only the closest deadline in each mode.
+// Keep this independent of the history page size, and never read student answers or item snapshots.
+export async function pendingPracticeSummary(studentId: number, now: Date) {
+  return prisma.$transaction(async tx => {
+    if (await announcementExamBlocked(studentId, tx)) return null;
+    const rows = await tx.$queryRaw<PendingPractice[]>(Prisma.sql`
+      WITH pending AS (
+        SELECT p.id, p.mode, p.title, p.dueAt, p.itemCount, r.attemptCount, r.correctCount,
+          COUNT(*) OVER (PARTITION BY p.mode) AS pendingCount,
+          SUM(CASE WHEN r.attemptCount>0 THEN 1 ELSE 0 END) OVER (PARTITION BY p.mode) AS correctionCount,
+          ROW_NUMBER() OVER (PARTITION BY p.mode ORDER BY p.dueAt IS NULL, p.dueAt, p.id DESC) AS position
+        FROM ObjectivePracticeRecipient r
+        JOIN ObjectivePractice p ON r.practiceId=p.id
+        JOIN User u ON r.studentId=u.id
+        WHERE r.studentId=${studentId} AND u.role='student' AND r.completedAt IS NULL
+          AND (p.dueAt IS NULL OR p.dueAt > ${now}) AND NOT ${pausedPractice}
+      )
+      SELECT id, mode, title, dueAt, itemCount, attemptCount, correctCount, pendingCount, correctionCount
+      FROM pending WHERE position=1`);
+    return rows.map(row => ({
+      id: Number(row.id), mode: row.mode, title: row.title, dueAt: row.dueAt, itemCount: Number(row.itemCount),
+      attemptCount: Number(row.attemptCount), correctCount: Number(row.correctCount),
+      pendingCount: Number(row.pendingCount), correctionCount: Number(row.correctionCount),
+    }));
+  });
+}
 
 export async function practiceList(studentId: number, requestedPage: number, staff?: StaffUser) {
   if (!validId(studentId) || !validId(requestedPage)) throw new PracticeError("学生或页码不正确");
@@ -113,9 +170,8 @@ export async function practiceList(studentId: number, requestedPage: number, sta
     const page = Math.min(requestedPage, totalPages);
     const rows = await tx.$queryRaw<(Task & { closed: number; paused: number })[]>(Prisma.sql`
       SELECT ${cols}, ${counts}, CASE WHEN r.completedAt IS NOT NULL OR p.dueAt<=${new Date()} THEN 1 ELSE 0 END AS closed,
-        EXISTS (SELECT 1 FROM ObjectivePracticeItem i LEFT JOIN Problem b ON b.id=i.problemId
-          WHERE i.practiceId=p.id AND (b.id IS NULL OR b.archivedAt IS NOT NULL OR b.problemType!='objective')) AS paused
-      ${where} ORDER BY ${staff ? Prisma.empty : Prisma.sql`closed, p.dueAt IS NULL, p.dueAt,`}
+        ${pausedPractice} AS paused
+      ${where} ORDER BY ${staff ? Prisma.empty : Prisma.sql`closed, paused, p.dueAt IS NULL, p.dueAt,`}
       p.id DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
     return { page, total, totalPages, pageSize, tasks: rows.map(row => ({
       ...info(row), ...progress(row), closed: Boolean(Number(row.closed)), paused: Boolean(Number(row.paused)),

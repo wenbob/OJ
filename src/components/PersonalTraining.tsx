@@ -1,15 +1,21 @@
 "use client";
 
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useState, useRef, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, LockKeyhole, LockKeyholeOpen, Plus, Shuffle, X } from "lucide-react";
 import { SearchStudents } from "@/app/admin/exams/exam-audience-picker";
 import { archiveUrl, Choice, levels, Pager, requestData, useArchive } from "./ArchiveTools";
+import type { TrainingDraft } from "./useTrainingDraft";
+import { matchesType, swapPicks } from "@/lib/trainingDraft";
+import { IndividualOption, trainingHeaders, useIndividualPreview, type TrainingRules } from "./IndividualTraining";
+import type { BulkLearningAssignmentConflict, BulkLearningAssignmentInvalidProblem, previewBulkAssignments } from "@/lib/learningAssignments";
 import { ObjectivePracticeBuilder } from "./ObjectivePracticeBuilder";
 import { FilterButton } from "./FilterChip";
 import { UiBadge } from "./UiBadge";
 import {
+  archiveTime,
   errorFilters,
   groupTopicValues,
   sourceLabels,
@@ -25,10 +31,12 @@ import type { LearningExamPreview } from "@/lib/learningExamPreview";
 
 type Student = { id: number; username: string };
 type Props = {
+  staffId: number;
   studentId: number;
   username: string;
   basePath: "/admin" | "/teacher";
   filters: ArchiveFilters;
+  draft: TrainingDraft;
   selection: Pick[];
   select: Dispatch<SetStateAction<Pick[]>>;
   pending: "practice" | "distribution" | null;
@@ -39,24 +47,51 @@ const types = { programming: "编程题", objective: "全部客观题", choice: 
 export function PersonalTraining(props: Props) {
   const params = useSearchParams();
   const ids = params.get("students");
+  const [edited, setEdited] = useState<{ ids: string | null; previous?: string | null; extra: Student[] }>();
+  // Checkboxes are synchronous. Next can still report the previous URL until
+  // replaceState finishes, so both URLs identify this edit during that render.
+  const applied = edited && (edited.ids === ids || edited.previous === ids) ? edited : undefined;
+  if (edited && !applied) setEdited(undefined);
+  else if (applied?.ids === ids && applied.previous !== undefined) setEdited({ ids, extra: applied.extra });
   const { data, status } = useArchive<Student[]>(
-    ids ? archiveUrl("recipients", props.studentId, { ids }) : "",
+    ids && !applied ? archiveUrl("recipients", props.studentId, { ids }) : "",
   );
-  if (ids && !data) return status;
+  if (ids && !applied && !data) return status;
   const expected = new Set((ids ?? "").split(",").filter(Boolean).map(Number));
   expected.delete(props.studentId);
-  if (expected.size !== (data?.length ?? 0) || data?.some((s) => !expected.has(s.id))) {
+  if (!applied && (expected.size !== (data?.length ?? 0) || data?.some((s) => !expected.has(s.id)))) {
     return <p className="surface p-4 text-red-800" role="alert">分组名单已变化，请返回学情看板重新选择学生。</p>;
   }
   return (
     <TrainingBoard
       {...props}
-      initial={data ?? []}
+      extra={applied?.extra ?? data ?? []}
+      setExtra={extra => {
+        // Only shrink a group link. A reload must not resurrect removed recipients
+        // or persist students added manually to this one draft.
+        const retained = ids?.split(",").filter(id =>
+          Number(id) === props.studentId || extra.some(s => s.id === Number(id))).join(",") || null;
+        setEdited({ ids: retained, previous: ids !== retained ? ids : undefined, extra });
+        if (ids !== retained) {
+          const q = new URLSearchParams(location.search);
+          if (retained) q.set("students", retained);
+          else q.delete("students");
+          window.history.replaceState(null, "", location.pathname + "?" + q);
+        }
+      }}
       problems={params.get("retest") === "1" ? (params.get("problems") ?? "") : ""}
     />
   );
 }
+function LastDelivery({ item }: { item: Pick }) {
+  if (!item.lastSent || !item.lastResult) return null;
+  const state = { passed: "已答对", incorrect: "未答对", pending: "尚未作答" }[item.lastResult];
+  return <span className="mt-1 block text-xs leading-5 text-ink-600">上次下发 {archiveTime(item.lastSent)} · {state}</span>;
+}
+
 function TrainingBoard({
+  staffId,
+  draft,
   studentId,
   basePath,
   username,
@@ -65,9 +100,10 @@ function TrainingBoard({
   filters,
   pending,
   busy,
-  initial,
+  extra,
+  setExtra,
   problems,
-}: Props & { initial: Student[]; problems: string }) {
+}: Props & { extra: Student[]; setExtra: (value: Student[]) => void; problems: string }) {
   const groups = groupTopicValues(filters.groupTopics);
   const focus = filters.topic ?? groups.at(-1) ?? "";
   const [preferredType, changeType] = useState<string>();
@@ -85,34 +121,41 @@ function TrainingBoard({
   const [level, setLevel] = useState(filters.level ?? "");
   const [query, setQuery] = useState({ search: "", focus });
   const [scope, setScope] = useState(filters);
-  const [extra, setExtra] = useState(initial);
   const [receipt, setReceipt] = useState<{ message: string; sent: Pick[] }>();
   const [version, bump] = useState(0);
   const [page, setPage] = useState(1);
+  const [changing, setChanging] = useState(false);
+  const [swapMessage, setSwapMessage] = useState("");
+  const [suggestionBatch, setBatch] = useState<{ scope: string; omit: string[] }>({ scope: "", omit: [] });
+  const [recent, setRecent] = useState<{ scope: string; keys: string[] }>({ scope: "", keys: [] });
+  const sheetRef = useRef<HTMLElement>(null);
+  const visible = useSearchParams().get("view") === "training";
+  const [changedFilters, flag] = useState(false);
+  const [clearing, clear] = useState(false);
   const scopeKey = (value: ArchiveFilters) => JSON.stringify([value.kind, value.level, value.topic, value.groupTopics]);
   if (scopeKey(scope) !== scopeKey(filters)) {
     setScope(filters);
+    flag(false);
+    setSwapMessage("");
     changeType(undefined);
     setLevel(filters.level ?? "");
     setQuery({ search: "", focus });
     setPage(1);
   }
   function toggleStudent(student: Student) {
-    setExtra((prev) => prev.some((s) => s.id === student.id)
-      ? prev.filter((s) => s.id !== student.id) : [...prev, student]);
+    setExtra(extra.some(s => s.id === student.id)
+      ? extra.filter(s => s.id !== student.id) : [...extra, student]);
   }
+  const rules: TrainingRules = {
+    operator: basePath.slice(1) + "-" + staffId,
+    filters: { ...filters, kind: "", type, goal, size, ratio, targetLevel: level, ...query },
+    locks: draft.locks,
+  };
+  const swapScope = JSON.stringify([rules.filters, version]);
+  const omitted = suggestionBatch.scope === swapScope ? suggestionBatch.omit : [];
   const args = {
-    ...filters,
-    kind: "",
-    type,
-    goal,
-    size,
-    ratio,
-    targetLevel: level,
-    ...query,
-    page,
-    version,
-    problems: type === "programming" ? problems : "",
+    ...rules.filters, page, version, problems: type === "programming" ? problems : "",
+    omit: omitted.length ? JSON.stringify(omitted) : "",
   };
   const { data, status } = useArchive<Awaited<ReturnType<typeof trainingChoices>>>(
     archiveUrl("choices", studentId, args),
@@ -122,7 +165,44 @@ function TrainingBoard({
   const selectedKeys = new Set(selection.map(pickKey));
   const additions = data?.suggested.filter((item) => !selectedKeys.has(pickKey(item))) ?? [];
   const firstTime = data?.suggested.slice(0, data.unsent).filter((item) => !selectedKeys.has(pickKey(item))) ?? [];
+  const eligible = selection.filter(p => matchesType(p, type) && !draft.locks.includes(pickKey(p)));
+  function changeSuggestions() {
+    const current = data?.suggested.map(pickKey) ?? [];
+    const excluded = [...new Set([...current, ...selectedKeys, ...omitted])];
+    setBatch({ scope: swapScope, omit: current.length && omitted.length < 200 ? excluded.slice(0, 200) : [] });
+  }
+  async function swap() {
+    if (changing || pending || !eligible.length) return;
+    const sameFamily = selection.filter(p => !!p.caseIndex === (type !== "programming")).map(pickKey);
+    if (sameFamily.length > 200) {
+      setSwapMessage("换题支持同一题型最多 200 道，请先减少题目。");
+      return;
+    }
+    setChanging(true);
+    busy("distribution");
+    setSwapMessage("");
+    try {
+      const seen = recent.scope === swapScope ? recent.keys : [];
+      const omit = [...new Set([...sameFamily, ...seen])].slice(0, 200);
+      const result = await requestData<{ suggested: Pick[] }>(archiveUrl("choices", studentId, {
+        ...rules.filters, size: Math.min(eligible.length, 10), omit: JSON.stringify(omit),
+      }));
+      const { count, selection: next } = swapPicks({ selection, locks: draft.locks }, type, result.suggested);
+      if (count) select(next);
+      setRecent({ scope: swapScope, keys: count ? omit : [] });
+      setSwapMessage(count
+        ? "已换 " + count + " 道" + (count < eligible.length ? "，其余题目已保留。每次最多换 10 道。" : "，已锁定的题保持原位。")
+        : "当前范围没有其他新题，已保留原题。可放宽筛选或再点一次重新轮换。");
+    } catch (err) {
+      setSwapMessage((err as Error).message + "，原题单已保留。");
+    } finally {
+      setChanging(false);
+      busy(null);
+    }
+  }
   function add(entries: Pick[]) {
+    clear(false);
+    setSwapMessage("");
     select((old) => {
       const map = new Map(old.map((p) => [pickKey(p), p]));
       for (const p of entries) if (!map.has(pickKey(p))) map.set(pickKey(p), p);
@@ -134,7 +214,7 @@ function TrainingBoard({
     copy.splice(to, 0, ...copy.splice(i, 1));
     select(copy);
   }
-  const reset = () => setPage(1);
+  const reset = () => { setSwapMessage(""); setPage(1); };
   const context = [
     filters.stage && "做题阶段 " + levels[filters.stage],
     filters.level && "原题级别 " + levels[filters.level],
@@ -153,23 +233,23 @@ function TrainingBoard({
     filters.reason && "教师标注 " + filters.reason,
   ].filter(Boolean);
   return (
-    <fieldset disabled={!!pending} className="grid min-w-0 items-start gap-5 xl:grid-cols-[1.08fr_1fr]">
+    <fieldset disabled={!!pending} className="relative grid min-w-0 items-start gap-4 pb-16 lg:grid-cols-[1.08fr_1fr] lg:pb-0">
       <section className="surface grid min-w-0 gap-4 p-4 sm:p-5">
         <div>
-          <p className="arena-kicker">Practice picks</p>
-          <h2 className="mt-1 text-xl font-black">按学情选题</h2>
-          <p className="mt-2 text-xs leading-5 text-ink-600">
-            调整建议数量只更新候选题。点击「加入建议题目」才会加入题单，已选的题会保留。编程题排除该学生未完成专项中的题目。
-          </p>
-          <p className="mt-1 break-words text-xs leading-5 text-ink-600">
-            按 {username} 的作业记录轮换，优先未发过的题，再选发得少、上次发得早的题。预览不计次数。
-            {extra.length > 0 && "多人共用这份题单，下发后分别记入每人的记录。"}
-          </p>
+          <h2 className="text-xl font-black">按学情选题</h2>
+          <p className="mt-1 text-xs leading-5 text-ink-600">调整建议数量后，点击「加入建议题目」。已选题目会保留。</p>
+          <details className="mt-1 text-xs leading-5 text-ink-600">
+            <summary className="cursor-pointer font-semibold text-steel">推荐和换题规则</summary>
+            <p className="mt-1 break-words">
+              按 {username} 的作业记录轮换，先选未发过的题，再选发得少、上次发得早的题。编程题排除未完成专项中的题目。
+              预览和换题都不计下发次数。换一组建议只修改候选，题单中的「换一批」会替换未锁定的同类题。
+            </p>
+          </details>
           {!!context.length && (
             <p className="mt-2 break-words text-sm text-steel">档案范围 · {context.join(" / ")}</p>
           )}
         </div>
-        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-2 gap-2 [&>label:first-child]:col-span-2 sm:[&>label:first-child]:col-span-1">
           <Choice
             label="训练目标"
             value={goal}
@@ -223,9 +303,11 @@ function TrainingBoard({
         <form
           key={scopeKey(filters)}
           className="grid min-w-0 gap-2"
+          onChange={() => flag(true)}
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
+            flag(false);
             setQuery({ focus: String(f.get("focus")).trim(), search: String(f.get("search")).trim() });
             reset();
           }}
@@ -252,11 +334,20 @@ function TrainingBoard({
               筛选题库
             </button>
           </div>
+          {changedFilters && <span className="text-xs text-clay" role="status">点击「筛选题库」应用输入内容，当前推荐仍按原条件生成。</span>}
         </form>
         {status}
         {data && (
           <>
-            <div className="grid gap-2 bg-steel/5 p-3 text-sm">
+            <div className="grid min-w-0 gap-2 rounded-lg bg-steel/5 p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold">建议题目</h3>
+                {!!(data.suggested.length || omitted.length) && (
+                  <button className="inline-flex min-h-9 items-center gap-1 font-bold text-steel" onClick={changeSuggestions}>
+                    <Shuffle size={14} />{!data.suggested.length || omitted.length >= 200 ? "重新浏览建议" : "换一组建议"}
+                  </button>
+                )}
+              </div>
               {problems && type === "programming" && (
                 <button
                   className="btn btn-secondary"
@@ -277,6 +368,7 @@ function TrainingBoard({
                 <div key={pickKey(p)} className="break-words">
                   <span>{p.title}</span>
                   <span className="ml-2 text-xs text-steel">{p.reason}</span>
+                  <LastDelivery item={p} />
                 </div>
               ))}
               {data.suggested.length > 0 && (
@@ -290,7 +382,7 @@ function TrainingBoard({
                   {additions.length ? "加入建议题目 · " + additions.length + " 道" : "建议题目已全部加入"}
                 </button>
               ) : (
-                <p className="text-xs">暂无符合条件的建议，请调整范围或从下方手选。</p>
+                <p className="text-xs">{omitted.length ? "本轮建议已看完，点击重新浏览。已选题单会保留。" : "暂无符合条件的建议，请调整范围或从下方手选。"}</p>
               )}
               {firstTime.length > 0 && firstTime.length < additions.length && (
                 <button className="btn btn-secondary" onClick={() => add(firstTime)}>
@@ -317,6 +409,7 @@ function TrainingBoard({
                         {kindLabels[p.kind]} · {p.level ? levels[p.level] : p.difficulty} · {p.category} ·{" "}
                         {p.reason}
                       </p>
+                      <LastDelivery item={p} />
                     </div>
                     <button
                       className="btn btn-secondary shrink-0"
@@ -334,47 +427,67 @@ function TrainingBoard({
           </>
         )}
       </section>
-      <div className="grid min-w-0 gap-4">
+      <div className="grid min-w-0 gap-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1">
         {receipt && (
           <div className="surface grid min-w-0 gap-2 p-4 text-sm">
             <p role="status" className="break-words font-semibold text-emerald-800">{receipt.message}</p>
             <div className="flex flex-wrap gap-3 text-steel">
               <Link href={`${basePath}/learning/${studentId}?view=tracking`}>查看任务进度</Link>
               <button onClick={() => {
-                add(receipt.sent);
+                add(receipt.sent.map(p => ({ ...p, lastSent: undefined, lastResult: undefined, reason: "已于刚才下发" })));
                 setReceipt(undefined);
               }}>重新选入刚发的小题</button>
               <button onClick={() => setReceipt(undefined)}>关闭提示</button>
             </div>
           </div>
         )}
-        <section className="surface grid min-w-0 gap-3 p-4 sm:p-5">
-          <p className="arena-kicker">Selected questions</p>
+        <section ref={sheetRef} tabIndex={-1} className="surface grid min-w-0 scroll-mt-4 gap-3 p-4 outline-none sm:p-5" data-training-sheet>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xl font-black">{username} 的题单</h2>
             <UiBadge tone="info">
               编程 {program.length} 道 · 客观 {objective.length} 小题
             </UiBadge>
           </div>
-          {!selection.length && (
-            <p className="text-sm text-ink-600">
-              从建议题目、题库或做题档案中选题。可跨页勾选，刷新页面会清空待发清单。
-            </p>
+          <p className="text-xs leading-5 text-ink-600" role="status">
+            {draft.warning || (draft.restored ? "已恢复本机题单。请重新核对接收人和下发设置。" :
+              selection.length ? "题目、顺序和锁定状态已存到本机。下发前需要重新核对。" :
+                "从推荐、题库或做题档案选题。题单按当前账号和学生自动保存在本机。")}
+          </p>
+          {!!selection.length && (
+            <div className="grid gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button className="btn btn-secondary" disabled={!eligible.length} onClick={swap}>
+                  <Shuffle size={15} />{changing ? "正在换题…" : "换一批"}
+                </button>
+                <span className="text-xs font-semibold text-steel">已锁定 {draft.locks.length} 道</span>
+                <button className="ml-auto text-sm text-clay" onClick={() => clear(!clearing)}>{clearing ? "取消清空" : "清空题单"}</button>
+              </div>
+              {clearing && <button className="btn btn-secondary" onClick={() => { select([]); clear(false); setSwapMessage(""); }}>确认清空全部 {selection.length} 道题</button>}
+              <p className="text-xs leading-5 text-ink-600">按当前筛选替换未锁定的{types[type as keyof typeof types]}，本次最多 {Math.min(10, eligible.length)} 道。</p>
+              {!!eligible.length && swapMessage && <p className="text-sm font-semibold text-steel" role="status">{swapMessage}</p>}
+            </div>
           )}
           {selection.map((p, i) => (
             <div
               className="flex min-w-0 flex-wrap items-center gap-2 border-t border-ink-950/10 pt-3 text-sm"
               key={pickKey(p)}
             >
-              <div className="min-w-0 flex-1 break-words">
+              <div className="min-w-0 basis-full break-words sm:flex-1">
                 <b>
                   {i + 1}. {p.title}
                 </b>
                 <p className="mt-1 text-xs text-ink-600">
                   {kindLabels[p.kind]} · {p.reason}
                 </p>
+                <LastDelivery item={p} />
               </div>
-              <div className="flex">
+              <div className="ml-auto flex">
+                <button className="rounded-md p-2 text-steel aria-pressed:bg-steel/10 aria-pressed:ring-1 aria-pressed:ring-steel/30"
+                  aria-pressed={draft.locks.includes(pickKey(p))} title={draft.locks.includes(pickKey(p)) ? "解锁" : "锁定，换题时保留"}
+                  aria-label={(draft.locks.includes(pickKey(p)) ? "解锁 " : "锁定 ") + p.title}
+                  onClick={() => { draft.toggleLock(pickKey(p)); setSwapMessage(""); }}>
+                  {draft.locks.includes(pickKey(p)) ? <LockKeyhole size={16} /> : <LockKeyholeOpen size={16} />}
+                </button>
                 <button
                   className="p-2"
                   disabled={!i}
@@ -394,7 +507,7 @@ function TrainingBoard({
                 <button
                   className="p-2 text-clay"
                   aria-label={"移除 " + p.title}
-                  onClick={() => select(selection.filter((x) => x !== p))}
+                  onClick={() => { clear(false); setSwapMessage(""); select(selection.filter((x) => x !== p)); }}
                 >
                   <X size={16} />
                 </button>
@@ -407,8 +520,11 @@ function TrainingBoard({
             studentId={studentId}
             username={username}
             items={objective}
+            rules={rules}
             onPublished={(message) => {
               setReceipt({ message, sent: objective });
+              clear(false);
+              setSwapMessage("");
               changeType(type);
               select((prev) => prev.filter((p) => !p.caseIndex));
               bump((x) => x + 1);
@@ -422,20 +538,53 @@ function TrainingBoard({
         {!!selection.length && (
           <Distribution
             {...{ program, objective, studentId, username, basePath, extra, toggleStudent }}
-            pending={pending === "distribution"}
+            rules={rules}
+            pending={!changing && pending === "distribution"}
             busy={(value) => busy(value ? "distribution" : null)}
-            onSent={() => {
-              const sent = new Set(program.map(pickKey));
+            onSent={(items) => {
+              clear(false);
+              setSwapMessage("");
+              const sent = new Set(items.map(pickKey));
               select((prev) => prev.filter((p) => !sent.has(pickKey(p))));
               bump((x) => x + 1);
             }}
           />
         )}
       </div>
+      {visible && !!selection.length && createPortal(
+        <div className="pointer-events-none fixed inset-x-4 bottom-[max(12px,env(safe-area-inset-bottom))] z-20 text-center lg:hidden">
+          <button type="button" disabled={!!pending} className="btn btn-primary pointer-events-auto w-full max-w-xs shadow-lg"
+            onClick={() => { sheetRef.current?.focus({ preventScroll: true }); sheetRef.current?.scrollIntoView({ block: "start" }); }}>
+            查看题单 · 已选 {selection.length} 道
+          </button>
+        </div>,
+        document.body,
+      )}
     </fieldset>
   );
 }
+type ProgramPreview = Awaited<ReturnType<typeof previewBulkAssignments>>;
+type ProgramInput = { title: string; note: string; dueAt: string | null; assignments: { studentId: number; problemIds: number[] }[] };
+
+async function taskRequest(rules: TrainingRules, body: ProgramInput, revision?: string) {
+  const response = await fetch("/api/admin/learning/assignments/bulk", {
+    method: "POST", headers: trainingHeaders(rules),
+    body: JSON.stringify({ ...body, action: revision ? "publish" : "preview", revision }),
+  }).catch(() => null);
+  const result = await response?.json().catch(() => null);
+  if (!response?.ok || !result) {
+    const conflicts = result?.conflicts?.map((student: BulkLearningAssignmentConflict) =>
+      student.username + " 的未完成题目 " + student.problems.map(p => "#" + p.problemId + " " + p.title).join("、"));
+    const invalid = result?.invalidProblems?.map((p: BulkLearningAssignmentInvalidProblem) =>
+      "#" + p.problemId + " " + p.title + (p.reason === "missing" ? " 不存在" : " 已下架"));
+    throw new Error([result?.error || (revision ? "未收到下发确认，请先查看任务进度。" : "未取得预览，请检查网络后重试。"),
+      ...(conflicts ?? []), ...(invalid ?? [])].join("\n"));
+  }
+  return result as ProgramPreview & { createdCount?: number };
+}
+
 function Distribution({
+  rules,
   program,
   objective,
   studentId,
@@ -456,7 +605,8 @@ function Distribution({
   toggleStudent: (s: Student) => void;
   pending: boolean;
   busy: (value: boolean) => void;
-  onSent: () => void;
+  onSent: (items: Pick[]) => void;
+  rules: TrainingRules;
 }) {
   const router = useRouter();
   const [mode, choose] = useState(program.length ? "task" : "objective");
@@ -465,7 +615,12 @@ function Distribution({
     [note, setNote] = useState(""),
     [due, setDue] = useState(""),
     [duration, durationMin] = useState("45");
-  const [preview, confirm] = useState<{ input: string; exam?: LearningExamPreview } | null>(null);
+  const [preview, confirm] = useState<{
+    input: string;
+    exam?: LearningExamPreview;
+    program?: ProgramPreview & { payload: ProgramInput };
+  } | null>(null);
+  const individual = useIndividualPreview();
   const [error, fail] = useState<{ input: string; message: string } | null>(null);
   const actualMode = !program.length
     ? "objective"
@@ -481,18 +636,18 @@ function Distribution({
   }
   const ids = isObjective ? [...groups.keys()] : program.map((p) => p.problemId);
   const studentIds = [studentId, ...extra.map((s) => s.id)];
-  const draft = task
-    ? {
-        title, note, dueAt: due ? due + "+08:00" : null,
-        assignments: studentIds.map((id) => ({ studentId: id, problemIds: ids })),
-      }
-    : {
+  const separate = task && extra.length > 0 && individual.individual;
+  const programDraft = {
+    title, note, dueAt: due ? due + "+08:00" : null,
+    assignments: studentIds.map((id) => ({ studentId: id, problemIds: ids })),
+  };
+  const draft = task ? programDraft : {
         title, durationMin: Number(duration), problemIds: ids, examType: actualMode, studentIds,
         selectedItems: isObjective ? objective.map(({ problemId, caseIndex, submissionId, practiceId, position }) => ({
           problemId, caseIndex, submissionId: submissionId || undefined, practiceId, position,
         })) : undefined,
       };
-  const input = JSON.stringify(draft);
+  const input = JSON.stringify([draft, separate ? rules : null]);
   if (preview && preview.input !== input) confirm(null);
   if (error && error.input !== input) fail(null);
   const ready = preview?.input === input;
@@ -501,17 +656,26 @@ function Distribution({
   async function send() {
     if (pending) return;
     fail(null);
-    if (task && !ready) {
-      confirm({ input });
-      return;
-    }
     busy(true);
     try {
-      const options = { method: "POST", headers: { "Content-Type": "application/json" } };
+      const options = { method: "POST", headers: trainingHeaders(rules) };
       if (task) {
-        await requestData("/api/admin/learning/assignments/bulk", { ...options, body: input });
+        if (!ready || !preview.program) {
+          const payload = separate ? {
+            ...programDraft,
+            assignments: (await individual.generate(studentId, program, extra, rules)).map(row => ({
+              studentId: row.studentId, problemIds: row.items.map(p => p.problemId),
+            })),
+          } : programDraft;
+          const result = await taskRequest(rules, payload);
+          if (!result.revision || result.preview.length !== studentIds.length) throw new Error("未取得完整题单，请重新预览。");
+          confirm({ input, program: { ...result, payload } });
+          return;
+        }
+        const response = await taskRequest(rules, preview.program.payload, preview.program.revision);
+        if (response.createdCount !== studentIds.length) throw new Error("未收到完整确认，请先查看任务进度。");
         confirm(null);
-        onSent();
+        onSent(program);
         const params = new URLSearchParams(location.search);
         params.set("view", "tracking");
         params.set("created", "1");
@@ -528,6 +692,7 @@ function Distribution({
           ...options, body: JSON.stringify({ ...draft, action: "create", revision: exam.revision }),
         });
         confirm(null);
+        onSent(isObjective ? objective : program);
         router.push(basePath + "/exams/" + result.id + "/edit");
       }
     } catch (err) {
@@ -633,6 +798,9 @@ function Distribution({
             toggle={toggleStudent}
           />
         )}
+        {task && extra.length > 0 && <IndividualOption active={separate} setActive={individual.setIndividual}
+          count={program.length} locked={program.filter(p => rules.locks.includes(pickKey(p))).length} />}
+        {individual.progress && <p role="status" className="text-steel">{individual.progress}</p>}
         {ready && (
           <div className="grid min-w-0 gap-2 rounded-lg bg-amber-50 p-3 leading-6 [overflow-wrap:anywhere]">
             {exam ? (
@@ -664,7 +832,15 @@ function Distribution({
             ) : (
               <>
                 <b>{studentIds.length} 人 · {program.length} 道编程题</b>
-                {program.map((p) => <p key={p.problemId}>#{p.problemId} {p.title}</p>)}
+                <div className="grid max-h-80 gap-3 overflow-y-auto">
+                  {!separate && <b>接收人 · {preview.program?.preview.map(r => r.username).join("、")}</b>}
+                  {preview.program?.preview.slice(0, separate ? undefined : 1).map(row => (
+                    <div key={row.studentId}>
+                      {separate && <b>{row.username} · {row.problems.length} 道</b>}
+                      {row.problems.map(p => <p key={p.problemId}>#{p.problemId} {p.title}</p>)}
+                    </div>
+                  ))}
+                </div>
               </>
             )}
             <button onClick={() => confirm(null)} className="justify-self-start text-steel">
@@ -684,7 +860,7 @@ function Distribution({
           <p role="alert" className="text-red-800">请填写有效的正整数分钟数。</p>
         )}
         {error && (
-          <p role="alert" className="text-red-800">
+          <p role="alert" className="max-h-56 overflow-y-auto whitespace-pre-line break-words text-red-800">
             {error.message}
           </p>
         )}
@@ -701,7 +877,7 @@ function Distribution({
           onClick={send}
         >
           {pending
-            ? ready ? "正在提交…" : "正在核对考试范围…"
+            ? ready ? "正在提交…" : task ? "正在核对题单…" : "正在核对考试范围…"
             : ready
               ? task
                 ? "确认下发编程专项"

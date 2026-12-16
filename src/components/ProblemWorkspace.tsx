@@ -1,0 +1,183 @@
+"use client";
+
+import { Focus, GripVertical, Minimize2 } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import "./problemWorkspace.css";
+
+type Panel = "statement" | "answer" | "results";
+type Workspace = {
+  actions: HTMLDivElement | null;
+  feedback: HTMLDivElement | null;
+  showAnswer: () => void;
+  selectQuestion: (number: number) => void;
+};
+
+const Context = createContext<Workspace | null>(null);
+export const useProblemWorkspace = () => useContext(Context);
+
+// Keep the editor, AI and trial input mounted while moving between panels.
+// Portals put the controls outside the scrolling editor, even for nested exam layouts.
+export function WorkspaceActions({ children }: { children: ReactNode }) {
+  const workspace = useProblemWorkspace();
+  return workspace?.actions ? createPortal(children, workspace.actions) : children;
+}
+
+export function WorkspaceFeedback({ title, children }: { title: string; children: ReactNode }) {
+  const workspace = useProblemWorkspace();
+  const result = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const target = result.current;
+    const pane = target?.parentElement;
+    if (!target || !pane?.classList.contains("ws-results")) return;
+    // A previous long trial may still be open. Reveal only the newest result
+    // within this pane, without changing focus or the document scroll offset.
+    for (const other of pane.querySelectorAll(":scope > details")) {
+      if (other !== target) other.removeAttribute("open");
+    }
+    pane.scrollTo({ top: 0 });
+  }, [workspace?.feedback]);
+  const content = (
+    <details className="ws-feedback" ref={result} open>
+      <summary>{title}</summary>
+      <div>{children}</div>
+    </details>
+  );
+  return workspace?.feedback ? createPortal(content, workspace.feedback) : content;
+}
+
+const clamp = (value: number) => Math.max(38, Math.min(62, Math.round(value)));
+
+export function ProblemWorkspace({ accountId, role, problemId, children }: {
+  accountId: number; role: string; problemId: number; children: ReactNode;
+}) {
+  const storageKey = "oj:workspace:v1:" + accountId + ":" + role;
+  const [split, setSplit] = useState(55);
+  const [focus, setFocus] = useState(false);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const [feedback, setFeedback] = useState<HTMLDivElement | null>(null);
+  const [panel, setPanel] = useState<Panel>("statement");
+  const root = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const previousProblem = useRef(problemId);
+  useEffect(() => {
+    if (previousProblem.current === problemId) return;
+    previousProblem.current = problemId;
+    const frame = requestAnimationFrame(() => {
+      setPanel("statement");
+      for (const child of grid.current?.children ?? []) child.scrollTop = 0;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [problemId]);
+
+  const showAnswer = useCallback(() => {
+    setPanel("answer");
+    const aside = grid.current?.querySelector(":scope > aside");
+    if (aside) aside.scrollTop = 0;
+  }, []);
+  const selectQuestion = useCallback((number: number) => {
+    const article = grid.current?.querySelector(":scope > article");
+    if (!article) return;
+    const item = article.querySelector<HTMLElement>('[data-question-number="' + number + '"]');
+    article.querySelector("[data-reading]")?.removeAttribute("data-reading");
+    if (!item) return;
+    item.setAttribute("data-reading", "");
+    if (article.clientHeight > 0 && number !== 1) {
+      article.scrollTop += item.getBoundingClientRect().top - article.getBoundingClientRect().top - 8;
+    } else if (number === 1) article.scrollTop = 0;
+  }, []);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        const saved = Number(localStorage.getItem(storageKey));
+        setSplit(saved >= 38 && saved <= 62 ? clamp(saved) : 55);
+      } catch { /* Resizing also works with storage disabled. */ }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [storageKey]);
+
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const top = document.querySelector(".ws-exam-top");
+    const header = document.querySelector("[data-app-shell-header]");
+    const resize = () => {
+      // Allow long assignment banners or staff lists to scroll out of view.
+      const reserved = Math.min(element.getBoundingClientRect().top + window.scrollY, window.innerHeight * 0.48);
+      element.style.setProperty("--ws-offset", Math.max(reserved, top?.clientHeight ?? 0) + 12 + "px");
+    };
+    const observer = new ResizeObserver(resize);
+    if (top) observer.observe(top);
+    if (header) observer.observe(header);
+    observer.observe(element);
+    window.addEventListener("resize", resize);
+    resize();
+    return () => { observer.disconnect(); window.removeEventListener("resize", resize); };
+  }, [focus, problemId]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const exit = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) setFocus(false);
+    };
+    document.addEventListener("keydown", exit);
+    return () => document.removeEventListener("keydown", exit);
+  }, [focus]);
+
+  function resizeTo(value: number, save = true) {
+    const next = clamp(value);
+    setSplit(next);
+    if (save) {
+      try { localStorage.setItem(storageKey, String(next)); } catch { /* Page-only preference. */ }
+    }
+  }
+  function drag(x: number, save: boolean) {
+    const rect = grid.current?.getBoundingClientRect();
+    if (rect && rect.width > 16) resizeTo((x - rect.left - 8) * 100 / (rect.width - 16), save);
+  }
+
+  return (
+    <Context.Provider value={{ actions, feedback, showAnswer, selectQuestion }}>
+      <div className="ws" ref={root} data-focus={focus} data-panel={panel} data-problem={problemId}>
+        <div className="ws-toolbar">
+          <div className="ws-desktop"><strong>做题工作区</strong><span>#{problemId}</span></div>
+          <div className="ws-panels" role="group" aria-label="切换做题面板">
+            {(["statement", "answer", "results"] as const).map((key, i) => (
+              <button type="button" key={key} aria-pressed={panel === key} onClick={() => setPanel(key)}>
+                {["题面", "作答", "结果"][i]}
+              </button>
+            ))}
+          </div>
+          <button className="ws-focus" type="button" aria-pressed={focus} aria-label={focus ? "退出专注" : "专注模式"}
+            onClick={() => setFocus(!focus)}>
+            {focus ? <Minimize2 size={16} /> : <Focus size={16} />}
+            <span>{focus ? "退出专注" : "专注模式"}</span>
+          </button>
+        </div>
+        <div className="ws-grid" ref={grid} style={{ "--ws-left": split + "fr", "--ws-right": 100 - split + "fr" } as CSSProperties}>
+          {children}
+          <div className="ws-grip" role="separator" aria-orientation="vertical" aria-label="调整题面宽度"
+            aria-valuemin={38} aria-valuemax={62} aria-valuenow={split} aria-valuetext={split + "%"}
+            title="拖动或按方向键调整，双击恢复默认" tabIndex={0}
+            onDoubleClick={() => resizeTo(55)}
+            onKeyDown={event => {
+              const target = ({ ArrowLeft: split - 1, ArrowRight: split + 1, Home: 38, End: 62, Enter: 55 } as Record<string, number>)[event.key];
+              if (typeof target === "number") { event.preventDefault(); resizeTo(target); }
+            }}
+            onPointerDown={event => {
+              if (event.button !== 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) drag(event.clientX, false); }}
+            onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) drag(event.clientX, true); }}>
+            <GripVertical size={16} />
+          </div>
+          <div className="ws-results" ref={setFeedback}>
+            <p>运行或提交后，可在这里查看结果。</p>
+          </div>
+          <div className="ws-actions" ref={setActions} />
+        </div>
+      </div>
+    </Context.Provider>
+  );
+}

@@ -2,13 +2,14 @@
 
 import { Eraser, FlaskConical, Play } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   RunCppCaseResult,
   RunCppResult,
   RunCppStatus,
 } from "@/lib/cppRun";
 import { formatRuntime } from "@/lib/format";
+import { WorkspaceActions, WorkspaceFeedback } from "./ProblemWorkspace";
 import { OutputComparison } from "@/components/OutputComparison";
 
 type RunMode = "samples" | "custom";
@@ -56,7 +57,6 @@ export function ProblemRunPanel({
   const [result, setResult] = useState<RunCppResult | null>(null);
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
-  const resultRef = useRef<HTMLDivElement>(null);
   const cooldownSeconds = Math.max(
     0,
     Math.ceil((cooldownUntil - now) / 1000),
@@ -67,20 +67,6 @@ export function ProblemRunPanel({
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, [cooldownUntil]);
-
-  useEffect(() => {
-    if (pending || (!result && !error)) return;
-    const frame = window.requestAnimationFrame(() => {
-      const reduceMotion = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
-      resultRef.current?.scrollIntoView({
-        behavior: reduceMotion ? "auto" : "smooth",
-        block: "start",
-      });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [error, pending, result]);
 
   function switchMode(nextMode: RunMode) {
     if (pending) return;
@@ -228,8 +214,10 @@ export function ProblemRunPanel({
           </div>
         )}
 
+      </section>
+      <WorkspaceActions>
         <button
-          className="btn btn-secondary mt-3 w-full"
+          className="btn btn-secondary"
           disabled={runDisabled || (mode === "samples" && sampleCount === 0)}
           onClick={runCode}
           type="button"
@@ -243,11 +231,9 @@ export function ProblemRunPanel({
                 ? "在线自测"
                 : "运行自定义输入"}
         </button>
-      </section>
-
-      {children}
-
-      <div className="scroll-mt-4" ref={resultRef}>
+        {children}
+      </WorkspaceActions>
+      {(error || result) && <WorkspaceFeedback title={error ? "试运行未完成" : "运行结果"}>
         {error ? (
           <p
             className="mt-3 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700"
@@ -328,7 +314,7 @@ export function ProblemRunPanel({
             ) : null}
           </section>
         ) : null}
-      </div>
+      </WorkspaceFeedback>}
     </div>
   );
 }

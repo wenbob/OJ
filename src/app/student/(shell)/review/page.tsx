@@ -11,12 +11,12 @@ import { Pagination } from "@/components/Pagination";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { requirePageUser } from "@/lib/auth";
-import { formatDate } from "@/lib/format";
 import {
   getStudentLearningReview,
   type LearningReviewStatus,
 } from "@/lib/learningReview";
-import { buildPaginationMeta, readPaginationFromObject } from "@/lib/pagination";
+import { readPaginationFromObject } from "@/lib/pagination";
+import { isProblemType, type ProblemType } from "@/lib/objectiveProblem";
 
 type PageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -24,24 +24,40 @@ type PageProps = {
 
 type ProgressStyle = CSSProperties & { "--progress": number };
 
+const submittedAtFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", hourCycle: "h23",
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+
 function firstValue(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
 
+const statusLabels = {
+  all: "全部错题",
+  pending: "待攻克",
+  revisit: "建议复习",
+  conquered: "已攻克",
+} as const;
+
 function readStatus(value: string | undefined): LearningReviewStatus | "all" {
-  return value === "pending" || value === "conquered" ? value : "all";
+  return value === "pending" || value === "revisit" || value === "conquered" ? value : "all";
 }
 
 function reviewHref({
   category,
+  problemType,
   status,
 }: {
   category?: string;
+  problemType?: ProblemType;
   status?: LearningReviewStatus | "all";
 }) {
   const params = new URLSearchParams();
   if (status && status !== "all") params.set("status", status);
   if (category) params.set("category", category);
+  if (problemType) params.set("problemType", problemType);
   const query = params.toString();
   return query ? `/student/review?${query}` : "/student/review";
 }
@@ -51,23 +67,14 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
   const query = await searchParams;
   const selectedStatus = readStatus(firstValue(query.status));
   const selectedCategory = firstValue(query.category)?.trim() || "";
-  const review = await getStudentLearningReview(user.id);
-  const { page: requestedPage, pageSize } = readPaginationFromObject(query);
-  const categories = review.weakCategories.map((item) => item.category);
-  const filteredEntries = review.entries.filter((entry) => {
-    if (selectedStatus !== "all" && entry.status !== selectedStatus) return false;
-    if (selectedCategory && entry.category !== selectedCategory) return false;
-    return true;
+  const type = firstValue(query.problemType);
+  const selectedType = isProblemType(type) ? type : undefined;
+  const { page, pageSize } = readPaginationFromObject(query);
+  const { entries, summary, weakCategories, pagination } = await getStudentLearningReview(user.id, {
+    category: selectedCategory, problemType: selectedType, status: selectedStatus, page, pageSize,
   });
-  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize));
-  const page = Math.min(requestedPage, totalPages);
-  const skip = (page - 1) * pageSize;
-  const visibleEntries = filteredEntries.slice(skip, skip + pageSize);
-  const pagination = buildPaginationMeta({
-    page,
-    pageSize,
-    total: filteredEntries.length,
-  });
+  const isSelected = (category: string, problemType: ProblemType) =>
+    category === selectedCategory && (selectedType === undefined || selectedType === problemType);
 
   return (
     <>
@@ -82,7 +89,7 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                 错题本与薄弱知识点
               </PageHeading>
               <p className="mt-4 max-w-2xl text-sm font-semibold leading-7 text-ink-600 md:text-base">
-                系统会合并日常刷题和模拟考试的历史提交。只要一道题曾经出错，就会进入错题本；后续通过后会自动标记为“已攻克”。
+                日常和考试按整题统计，选择判断按整组统计。曾通过、最近一次未通过的题会标为“建议复习”，历史通过和积分保留。小题记录可在做题档案中查看。
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
                 <Link className="btn btn-primary" href={reviewHref({ status: "pending" })}>
@@ -105,10 +112,10 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
           </div>
 
           <div className="scoreboard-strip grid grid-cols-2 content-center">
-            <ReviewStat label="待攻克" value={review.summary.pendingProblemCount} />
-            <ReviewStat label="已攻克" value={review.summary.conqueredProblemCount} />
-            <ReviewStat label="曾经出错" value={review.summary.mistakeProblemCount} />
-            <ReviewStat label="薄弱分类" value={review.summary.weakCategoryCount} />
+            <ReviewStat label="待攻克" value={summary.pendingProblemCount} />
+            <ReviewStat label="已攻克" value={summary.conqueredProblemCount} />
+            <ReviewStat label="曾经出错" value={summary.mistakeProblemCount} />
+            <ReviewStat label="建议复习" value={summary.revisitProblemCount} />
           </div>
         </div>
       </section>
@@ -122,21 +129,21 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
             </h2>
           </div>
           <p className="text-xs font-bold text-ink-600">
-            掌握率 = 已通过题数 ÷ 已尝试题数
+            已尝试题通过率 = 历史通过题数 ÷ 已尝试题数
           </p>
         </div>
 
-        {review.weakCategories.length > 0 ? (
+        {weakCategories.length > 0 ? (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {review.weakCategories.map((category, index) => (
+            {weakCategories.map((category, index) => (
               <Link
                 className={`arena-link-card surface block min-w-0 p-4 ${
-                  selectedCategory === category.category
+                  isSelected(category.category, category.problemType)
                     ? "border-steel bg-steel/5 ring-1 ring-steel/20"
                     : ""
                 }`}
-                href={reviewHref({ category: category.category, status: selectedStatus })}
-                key={category.category}
+                href={reviewHref({ category: category.category, problemType: category.problemType, status: selectedStatus })}
+                key={`${category.problemType}:${category.category}`}
                 scroll={false}
               >
                 <div className="flex items-center justify-between gap-3">
@@ -144,22 +151,24 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                     Weak Point {String(index + 1).padStart(2, "0")}
                   </p>
                   <span className="data-number text-xl font-black text-steel">
-                    {category.masteryPercent}%
+                    {category.passRatePercent}%
                   </span>
                 </div>
                 <h3 className="mt-1 truncate text-base font-black text-ink-950" title={category.category}>
                   {category.category}
                 </h3>
+                <ProblemTypeBadge type={category.problemType} />
                 <div className="mt-3 h-2 overflow-hidden border border-ink-950/10 bg-ink-950/5 p-px">
                   <div
                     className="progress-fill h-full bg-steel"
-                    style={{ "--progress": category.masteryPercent / 100 } as ProgressStyle}
+                    style={{ "--progress": category.passRatePercent / 100 } as ProgressStyle}
                   />
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] font-bold text-ink-600">
                   <span>通过 {category.acceptedProblemCount}/{category.attemptedProblemCount}</span>
                   <span>待攻克 {category.pendingProblemCount} 题</span>
-                  <span className="col-span-2">失败尝试 {category.failedAttemptCount} 次</span>
+                  <span>建议复习 {category.revisitProblemCount} 题</span>
+                  <span>失败尝试 {category.totalFailedAttemptCount} 次</span>
                 </div>
               </Link>
             ))}
@@ -182,65 +191,52 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
               </h2>
             </div>
             <p className="text-sm font-bold text-ink-600">
-              已尝试 {review.summary.attemptedProblemCount} 题 · 失败尝试 {review.summary.totalFailedAttemptCount} 次
+              已尝试 {summary.attemptedProblemCount} 题 · 历史通过 {summary.acceptedProblemCount} 题 · 失败尝试 {summary.totalFailedAttemptCount} 次
             </p>
           </div>
 
           <div className="mt-5 flex flex-wrap gap-2">
-            <FilterLink
-              pendingLabel="正在筛选错题"
-              scroll={false}
-              active={selectedStatus === "all"}
-              href={reviewHref({ category: selectedCategory, status: "all" })}
-            >
-              全部错题
-            </FilterLink>
-            <FilterLink
-              pendingLabel="正在筛选错题"
-              scroll={false}
-              active={selectedStatus === "pending"}
-              href={reviewHref({ category: selectedCategory, status: "pending" })}
-            >
-              待攻克
-            </FilterLink>
-            <FilterLink
-              pendingLabel="正在筛选错题"
-              scroll={false}
-              active={selectedStatus === "conquered"}
-              href={reviewHref({ category: selectedCategory, status: "conquered" })}
-            >
-              已攻克
-            </FilterLink>
+            {(["all", "pending", "revisit", "conquered"] as const).map((status) => (
+              <FilterLink
+                key={status}
+                pendingLabel="正在筛选错题"
+                scroll={false}
+                active={selectedStatus === status}
+                href={reviewHref({ category: selectedCategory, problemType: selectedType, status })}
+              >
+                {statusLabels[status]}
+              </FilterLink>
+            ))}
           </div>
 
-          {categories.length > 0 ? (
+          {weakCategories.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <FilterLink
                 pendingLabel="正在筛选错题"
                 scroll={false}
-                active={!selectedCategory}
+                active={!selectedCategory && !selectedType}
                 href={reviewHref({ status: selectedStatus })}
               >
                 全部分类
               </FilterLink>
-              {categories.map((category) => (
+              {weakCategories.map(({ category, problemType }) => (
                 <FilterLink
                   pendingLabel="正在筛选错题"
                   scroll={false}
-                  active={selectedCategory === category}
-                  href={reviewHref({ category, status: selectedStatus })}
-                  key={category}
+                  active={isSelected(category, problemType)}
+                  href={reviewHref({ category, problemType, status: selectedStatus })}
+                  key={`${problemType}:${category}`}
                 >
-                  {category}
+                  {category} · {problemType === "objective" ? "选择判断" : "编程题"}
                 </FilterLink>
               ))}
             </div>
           ) : null}
         </div>
 
-        {visibleEntries.length > 0 ? (
+        {entries.length > 0 ? (
           <div className="grid gap-3 p-4 md:p-5 lg:grid-cols-2">
-            {visibleEntries.map((entry) => {
+            {entries.map((entry) => {
               const continueHref = entry.resumeSubmissionId
                 ? `/student/problems/${entry.problemId}?fromSubmission=${entry.resumeSubmissionId}`
                 : `/student/problems/${entry.problemId}`;
@@ -257,7 +253,7 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                         {entry.category} · {entry.difficulty}
                       </p>
                     </div>
-                    {entry.status === "pending" ? (
+                    {entry.status !== "conquered" ? (
                       <TriangleAlert className="text-clay" size={21} />
                     ) : (
                       <CheckCircle2 className="text-moss" size={21} />
@@ -274,13 +270,15 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                     <span className="flex items-center gap-2">
                       最近结果 <StatusBadge status={entry.latestStatus} />
                     </span>
-                    <span className="lg:ml-auto">{formatDate(entry.latestSubmittedAt)}</span>
+                    <time className="lg:ml-auto" dateTime={entry.latestSubmittedAt.toISOString()}>
+                      {submittedAtFormatter.format(entry.latestSubmittedAt)}
+                    </time>
                   </div>
 
                   <div className="mt-3 flex flex-wrap gap-2">
                     <ProblemEntryLink aria-describedby={`review-problem-title-${entry.problemId}`} className="btn btn-primary min-h-0 px-3 py-2 text-xs" href={continueHref}>
                       <RotateCcw size={16} />
-                      {entry.resumeSubmissionId ? "加载最近代码继续" : "重新挑战"}
+                      {entry.resumeSubmissionId ? (entry.problemType === "objective" ? "继续作答" : "继续编程") : "重新挑战"}
                     </ProblemEntryLink>
                     <Link
                       className="btn btn-secondary min-h-0 px-3 py-2 text-xs"
@@ -296,8 +294,8 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
         ) : (
           <AcademyEmptyState
             kind="practice"
-            title={review.entries.length === 0 ? "暂时没有错题" : "该筛选下没有题目"}
-            description={review.entries.length === 0 ? "首次就 Accepted 的题不会进入错题本。继续挑战新题，遇到问题时再回来集中复盘。" : "可以切换状态或分类，查看其他错题。"}
+            title={summary.mistakeProblemCount === 0 ? "暂时没有错题" : "该筛选下没有题目"}
+            description={summary.mistakeProblemCount === 0 ? "目前没有未通过的提交。继续挑战新题，遇到问题时再回来集中复盘。" : "可以切换状态或分类，查看其他错题。"}
             href="/student/problems"
             action="去挑战新题"
           />
@@ -326,9 +324,17 @@ function ReviewStat({ label, value }: { label: string; value: number }) {
 }
 
 function ReviewStatus({ status }: { status: LearningReviewStatus }) {
+  if (status === "revisit") {
+    return (
+      <>
+        <UiBadge tone="warning">{statusLabels.revisit}</UiBadge>
+        <UiBadge tone="info">曾通过</UiBadge>
+      </>
+    );
+  }
   return (
     <UiBadge tone={status === "pending" ? "accent" : "success"}>
-      {status === "pending" ? "待攻克" : "已攻克"}
+      {statusLabels[status]}
     </UiBadge>
   );
 }

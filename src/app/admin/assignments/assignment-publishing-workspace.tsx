@@ -57,10 +57,12 @@ type InvalidProblem = {
 };
 
 export function AssignmentPublishingWorkspace({
+  operator,
   basePath,
   categories,
   students,
 }: {
+  operator: string;
   basePath: string;
   categories: string[];
   students: AssignmentStudentOption[];
@@ -297,7 +299,7 @@ export function AssignmentPublishingWorkspace({
           note,
           title: title.trim(),
         }),
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-OJ-Staff": operator },
         method: "POST",
       });
       const data = await response.json().catch(() => ({}));

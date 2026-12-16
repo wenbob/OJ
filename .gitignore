@@ -27,3 +27,5 @@ yarn-error.log*
 .next-dev.log
 .next-dev.err.log
 tmp
+
+/public/vendor/monaco/

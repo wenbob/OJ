@@ -1,5 +1,7 @@
 "use client";
 
+import { useProblemWorkspace } from "./ProblemWorkspace";
+
 import { RefreshCw, Sparkles } from "lucide-react";
 import {
   createContext,
@@ -211,6 +213,7 @@ export function ObjectiveAiExplanationButton({
     pendingItemIndex,
     requestExplanation,
   } = useObjectiveAiExplanation();
+  const workspace = useProblemWorkspace();
   const active = activeItemIndex === itemIndex;
   const pending = pendingItemIndex === itemIndex;
   const hasExplanation = Boolean(explanations[itemIndex]);
@@ -224,7 +227,7 @@ export function ObjectiveAiExplanationButton({
           : "border-steel/30 bg-steel/5 text-steel hover:bg-steel/10"
       } disabled:cursor-wait disabled:opacity-60`}
       disabled={pendingItemIndex !== null || Boolean(lockedMessage)}
-      onClick={() => requestExplanation(itemIndex)}
+      onClick={() => { workspace?.showAnswer(); void requestExplanation(itemIndex); }}
       title={lockedMessage || undefined}
       type="button"
     >
@@ -269,7 +272,8 @@ export function ObjectiveAiExplanationPanel() {
   }
 
   return (
-    <section className="surface flex min-h-[22rem] max-h-[68dvh] flex-col overflow-hidden xl:h-full xl:min-h-0 xl:max-h-none">
+    <section data-objective-ai={activeItemIndex === null ? "idle" : "active"}
+      className="surface flex min-h-[22rem] max-h-[68dvh] flex-col overflow-hidden xl:h-full xl:min-h-0 xl:max-h-none">
       <div className="flex flex-none flex-wrap items-center justify-between gap-3 border-b border-ink-950/10 px-5 py-4">
         <div>
           <p className="text-xs font-black uppercase tracking-[0.14em] text-clay">

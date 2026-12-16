@@ -45,3 +45,32 @@ export function parseProblemDraft(value: string | null, contextKey: string): str
     return null;
   }
 }
+
+// A late response may belong to a previous account, problem or exam.
+export function parseHistoricalDraft(
+  submission: unknown,
+  context: ProblemDraftContext,
+  problemType: ProblemType,
+  problemId: number,
+  submissionId: number,
+): string | null {
+  if (context.role !== "student" || context.scope === "exam-practice" ||
+      !submission || typeof submission !== "object") return null;
+  const item = submission as Record<string, unknown>;
+  if (item.id !== submissionId || item.userId !== context.userId ||
+      item.problemId !== problemId || typeof item.code !== "string" || typeof item.language !== "string" ||
+      (item.language === "Objective") !== (problemType === "objective")) return null;
+  if (context.scope === "exam") {
+    if (item.submissionType !== "exam" || item.examId !== context.examId) return null;
+  } else if (item.submissionType !== "practice" || item.examId !== null) {
+    return null;
+  }
+  return item.code;
+}
+
+// An empty editor can be a deliberately cleared draft. Only null means no draft.
+export function resolveHistoricalDraft(current: string | null, history: string) {
+  if (current === null) return { code: history, action: "load" } as const;
+  if (current === history) return { code: current, action: "same" } as const;
+  return { code: current, action: "offer" } as const;
+}

@@ -10,24 +10,31 @@ import { UiBadge } from "@/components/UiBadge";
 import {
   practiceDate, practiceLabels,
   type PracticeDraft, type PracticeInfo, type PracticeMode, type PracticePreview, type PracticeProgress,
-  type PracticeReport, type PracticeSource, type PracticeStudent,
+  type PracticeReport, type IndividualPracticeDraft, type PracticeStudent,
 } from "@/lib/objectivePracticeShared";
+
+import { pickKey, type Pick } from "@/lib/archiveShared";
+import { IndividualOption, trainingHeaders, useIndividualPreview, objectiveSource, type TrainingRules } from "./IndividualTraining";
 
 const endpoint = "/api/admin/learning/objective-practice";
 type Props = {
   studentId: number;
   username: string;
-  items: PracticeSource[];
+  items: Pick[];
+  rules: TrainingRules;
   extra: PracticeStudent[];
   toggle: (student: PracticeStudent) => void;
   pending: boolean;
   setPending: (pending: boolean) => void;
   onPublished: (message: string) => void;
 };
-type PreviewState = { input: string; requestId: string; preview: PracticePreview };
+type PreviewState = {
+  input: string; requestId: string; previews: PracticePreview[]; revision: string;
+  payload: PracticeDraft | IndividualPracticeDraft;
+};
 type History = { page: number; totalPages: number; tasks: (PracticeInfo & PracticeProgress & { closed: boolean; paused: boolean })[] };
 
-export function ObjectivePracticeBuilder({ studentId, username, items, extra, toggle, pending, setPending, onPublished }: Props) {
+export function ObjectivePracticeBuilder({ rules, studentId, username, items, extra, toggle, pending, setPending, onPublished }: Props) {
   const [mode, setMode] = useState<PracticeMode>("review");
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
@@ -38,11 +45,11 @@ export function ObjectivePracticeBuilder({ studentId, username, items, extra, to
   const draft: PracticeDraft = {
     studentId, studentIds: [studentId, ...extra.map(s => s.id)], title: title.trim() || practiceLabels[mode],
     note, mode, dueAt: dueAt ? dueAt + "+08:00" : null,
-    items: items.map(({ submissionId, caseIndex, problemId, practiceId, position }) => ({
-      submissionId, caseIndex, problemId, practiceId, position,
-    })),
+    items: items.map(objectiveSource),
   };
-  const input = JSON.stringify(draft);
+  const personal = useIndividualPreview();
+  const separate = extra.length > 0 && personal.individual;
+  const input = JSON.stringify([draft, separate ? rules : null]);
   if (saved && saved.input !== input) setSaved(null);
   if (notice && notice.input !== input) setNotice(null);
   const current = saved?.input === input ? saved : null;
@@ -52,11 +59,23 @@ export function ObjectivePracticeBuilder({ studentId, username, items, extra, to
     setPending(true);
     setNotice(null);
     try {
+      let payload: PracticeDraft | IndividualPracticeDraft = current?.payload ?? draft;
+      if (!current && separate) {
+        const plans = await personal.generate(studentId, items, extra, rules).catch(error => {
+          setNotice({ input, error: error.message });
+          return null;
+        });
+        if (!plans) return;
+        payload = {
+          studentId, studentIds: draft.studentIds, title: draft.title, mode, note, dueAt: draft.dueAt,
+          individual: plans.map(row => ({ studentId: row.studentId, items: row.items.map(objectiveSource) })),
+        };
+      }
       const response = await fetch(endpoint, {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: trainingHeaders(rules),
         body: JSON.stringify(current
-          ? { ...draft, requestId: current.requestId, revision: current.preview.revision, action: "publish" }
-          : { ...draft, action: "preview" }),
+          ? { ...payload, requestId: current.requestId, revision: current.revision, action: "publish" }
+          : { ...payload, action: "preview" }),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -64,11 +83,16 @@ export function ObjectivePracticeBuilder({ studentId, username, items, extra, to
         setNotice({ input, error: result.error || "操作未完成，请重试" });
         return;
       }
-      if (!current && result.preview) {
-        setSaved({ input, preview: result.preview, requestId: crypto.randomUUID() });
-      } else if (current && result.id) {
+      if (!current) {
+        const previews: PracticePreview[] = separate ? result.previews : [result.preview];
+        const revision = separate ? result.revision : result.preview?.revision;
+        if (!revision || previews.length !== (separate ? draft.studentIds.length : 1)) throw new Error();
+        setSaved({ input, previews, revision, payload, requestId: crypto.randomUUID() });
+      } else if (separate ? result.ids?.length === draft.studentIds.length : result.id) {
         setSaved(null);
-        onPublished(`已向 ${draft.studentIds.length} 名学生下发《${draft.title}》，共 ${current.preview.items.length} 道小题。`);
+        const summary = separate ? "已分别下发 " + current.previews.length + " 份题单。" :
+          "共 " + current.previews[0].items.length + " 道小题。";
+        onPublished("已向 " + draft.studentIds.length + " 名学生下发《" + draft.title + "》，" + summary);
       } else throw new Error();
     } catch {
       setNotice({ input, error: "未收到服务器确认，请保持选题不变后重试。" });
@@ -115,23 +139,35 @@ export function ObjectivePracticeBuilder({ studentId, username, items, extra, to
         <p className="text-xs leading-5 text-ink-600">本页共用接收名单。在任一处调整后，所有任务和考试都需重新预览。</p>
         {expanded && <SearchStudents selected={extra} toggle={toggle} excludeId={studentId} />}
       </fieldset>
+      {extra.length > 0 && <IndividualOption active={separate} setActive={personal.setIndividual}
+        count={items.length} locked={items.filter(p => rules.locks.includes(pickKey(p))).length} />}
+      {personal.progress && <p role="status" className="text-sm text-steel">{personal.progress}</p>}
       {current && (
         <div className="grid min-w-0 gap-3 border-t border-ink-950/10 pt-4">
           <h4 className="break-words text-base font-black">预览 · {draft.title}</h4>
-          <p className="break-all text-sm font-semibold">接收人（{current.preview.students.length}） {current.preview.students.map(s => s.username).join("、")}</p>
-          <p className="text-xs font-bold text-ink-600">
-            共 {current.preview.items.length} 题 · {current.preview.totalScore} 分
-            {current.preview.duplicateCount > 0 && ` · 原选 ${items.length} 道，已去除 ${current.preview.duplicateCount} 道内容相同的小题`}
-          </p>
-          <div className="max-h-96 min-w-0 divide-y divide-ink-950/10 overflow-y-auto border-y border-ink-950/10">
-            {current.preview.items.map((item, i) => <PreviewItem item={item} index={i} key={i} />)}
+          <div className="grid max-h-96 min-w-0 gap-2 overflow-y-auto border-y border-ink-950/10">
+            {current.previews.map(preview => (
+              <details key={preview.students[0].id} open={!separate} className="min-w-0 py-2">
+                <summary className="cursor-pointer break-all text-sm font-semibold">
+                  接收人（{preview.students.length}） {preview.students.map(s => s.username).join("、")}
+                  <span className="block text-xs font-bold text-ink-600">
+                    共 {preview.items.length} 题 · {preview.totalScore} 分
+                    {preview.duplicateCount > 0 && (" · 原选 " + items.length + " 道，已去除 " + preview.duplicateCount + " 道内容相同的小题")}
+                  </span>
+                </summary>
+                <div className="divide-y divide-ink-950/10">
+                  {preview.items.map((item, i) => <PreviewItem item={item} index={i} key={i} />)}
+                </div>
+              </details>
+            ))}
           </div>
+          <button className="justify-self-start text-sm text-steel" disabled={pending} onClick={() => setSaved(null)}>取消任务预览</button>
         </div>
       )}
       {notice?.error && <p className="form-error text-sm text-rose-700" role="alert">{notice.error}</p>}
-      <button type="button" onClick={send} disabled={!items.length || items.length > 100 || pending} className="btn btn-primary">
+      <button type="button" onClick={send} disabled={!items.length || items.length > (separate ? 10 : 100) || pending || draft.studentIds.length > 100} className="btn btn-primary">
         {current ? <Send size={15} /> : <Eye size={15} />}
-        {pending ? "处理中…" : current ? `确认下发给 ${current.preview.students.length} 名学生` : "预览客观题任务"}
+        {pending ? "处理中…" : current ? `确认下发给 ${draft.studentIds.length} 名学生` : "预览客观题任务"}
       </button>
     </section>
   );

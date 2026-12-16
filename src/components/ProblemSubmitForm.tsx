@@ -4,8 +4,10 @@ import Image from "next/image";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { SendHorizontal } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
+import { getServerClockOffset } from "@/components/ExamCountdown";
+import { examAnswerError, ExamAnswerSummary, ExamSaveStatus, useExamAnswers, type ExamGroup } from "@/components/ExamAnswerSession";
 import { useAutomaticOverlay } from "@/lib/automaticOverlay";
 import { ObjectiveSubmissionBreakdown } from "@/components/ObjectiveSubmissionBreakdown";
 import { ProblemAiAssist } from "@/components/ProblemAiAssist";
@@ -17,11 +19,17 @@ import {
   AC_SUCCESS_IMAGE_SRC,
   preloadAcSuccessImage,
 } from "@/lib/acSuccessImage";
-import type { ProblemType } from "@/lib/objectiveProblem";
+import { NavigationLink } from "./NavigationLink";
+import { ObjectiveAnswerCard, type ObjectiveAnswerCardHandle } from "./ObjectiveAnswerCard";
+import { analyzeObjectiveAnswers } from "@/lib/objectiveAnswerCard";
+import { useProblemWorkspace, WorkspaceActions, WorkspaceFeedback } from "./ProblemWorkspace";
+import type { ProblemType, PublicObjectiveItem } from "@/lib/objectiveProblem";
 import {
   getProblemDraftKey,
   getObjectiveResultKey,
+  parseHistoricalDraft,
   parseProblemDraft,
+  resolveHistoricalDraft,
   serializeProblemDraft,
   type ProblemDraftContext,
 } from "@/lib/problemDraft";
@@ -48,7 +56,25 @@ int main() {
 }
 `;
 
-const objectiveAnswerEditorHeight = "clamp(360px, 44dvh, 520px)";
+function DraftComparison({ current, alternative }: { current: string; alternative: string }) {
+  const before = current.split("\n");
+  const after = alternative.split("\n");
+  return (
+    <div className="mt-2 overflow-auto rounded-md bg-white/75" aria-label="逐行对照">
+      <div className="grid max-h-64 min-w-80 grid-cols-2 gap-x-1 text-xs">
+        <strong className="sticky top-0 bg-slate-100 p-2">当前作答</strong>
+        <strong className="sticky top-0 bg-slate-100 p-2">待载入版本</strong>
+        {Array.from({ length: Math.max(before.length, after.length) }, (_, i) =>
+          [before[i], after[i]].map((line, side) => (
+            <code key={i + "-" + side} className={"whitespace-pre-wrap break-all px-1 py-0.5 " +
+              (before[i] === after[i] ? "" : side ? "bg-emerald-50" : "bg-orange-50")}>
+              <span className="mr-2 select-none text-slate-500" aria-hidden>{i + 1}</span>{line ?? "—"}
+            </code>
+          )))}
+      </div>
+    </div>
+  );
+}
 
 export function ProblemSubmitForm(props: ComponentProps<typeof ProblemSubmitFormContent>) {
   const draftKey = getProblemDraftKey(props.draftContext, props.problemType ?? "programming", props.problemId);
@@ -68,9 +94,13 @@ function ProblemSubmitFormContent({
   draftContext,
   examId,
   examEndsAt,
+  examServerNow,
+  examGroups,
   fromSubmissionId,
   learningAssignmentId,
   objectiveCompact = false,
+  objectiveItems = [],
+  nextProblemHref,
   problemType = "programming",
   problemId,
   refreshShellOnAccepted = false,
@@ -90,9 +120,13 @@ function ProblemSubmitFormContent({
   draftContext: ProblemDraftContext;
   examId?: number;
   examEndsAt?: string | null;
+  examServerNow?: string;
+  examGroups?: ExamGroup[];
   fromSubmissionId?: number;
   learningAssignmentId?: number;
   objectiveCompact?: boolean;
+  objectiveItems?: PublicObjectiveItem[];
+  nextProblemHref?: string;
   problemType?: ProblemType;
   problemId: number;
   refreshShellOnAccepted?: boolean;
@@ -109,31 +143,71 @@ function ProblemSubmitFormContent({
       ? defaultCodeTemplate
       : fallbackCppTemplate;
   const [code, setCode] = useState(initialCode);
-  const [draftLoaded, setDraftLoaded] = useState(false);
-  const [loadedStorageKey, setLoadedStorageKey] = useState<string | null>(null);
+  // The wrapper remounts on every draft key or history ID change. A fresh
+  // server render of the same problem must not reapply the original template.
+  const session = useExamAnswers();
+  const group = examGroups?.find(row => row.problemId === problemId);
+  const changeAnswer = group ? session?.change : undefined;
+  const readAnswer = group ? session?.read : undefined;
+  const flushAnswers = group ? session?.flush : undefined;
+  const [source] = useState(() => ({ draftContext, initialCode, group }));
+  const [showObjectiveExamConfirm, setShowObjectiveExamConfirm] = useState(false);
+  const [showMissingConfirm, setShowMissingConfirm] = useState(false);
+  const [aiOpened, setAiOpened] = useState(false);
+  const workspace = useProblemWorkspace();
+  const card = useRef<ObjectiveAnswerCardHandle>(null);
+  const answers = objective ? analyzeObjectiveAnswers(code, objectiveItems) : null;
+  const groupError = group && examGroups ? examAnswerError(examGroups, session) : "";
+  const invalid = Boolean(groupError || answers?.errors.length);
+  const [readingHistory, setReadingHistory] = useState(Boolean(fromSubmissionId));
+  const typedCode = useRef<string | null>(null);
+  const storageBlocked = useRef(false);
+  const [alternative, setAlternative] = useState<{
+    action: "offer" | "undo" | "redo";
+    localConflict?: boolean;
+    content: string;
+  } | null>(null);
   const [loadMessage, setLoadMessage] = useState("");
   const [loadError, setLoadError] = useState("");
-  const [draftStatus, setDraftStatus] = useState<"loading" | "saved" | "error">("loading");
+  const [draftStatus, setDraftStatus] = useState<"loading" | "ready" | "saved" | "error">("loading");
+  const saveDraft = useCallback((content: string) => {
+    setCode(content);
+    if (storageBlocked.current) return;
+    try {
+      window.localStorage.setItem(storageKey, serializeProblemDraft(storageKey, content));
+      setDraftStatus("saved");
+    } catch {
+      setDraftStatus("error");
+    }
+  }, [storageKey]);
+  const editDraft = useCallback((content: string) => {
+    typedCode.current = content;
+    setReadingHistory(false);
+    setShowObjectiveExamConfirm(false);
+    setShowMissingConfirm(false);
+    changeAnswer?.(problemId, content);
+    saveDraft(content);
+  }, [changeAnswer, problemId, saveDraft]);
   const mountedRef = useRef(true);
   const objectiveRefreshStorageKey =
     objective && refreshOnSuccess
       ? getObjectiveResultKey(storageKey)
       : null;
   const [result, setResult] = useState<ObjectiveSubmissionResult | null>(null);
-  const resultRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const [showObjectiveExamConfirm, setShowObjectiveExamConfirm] =
-    useState(false);
+  const [posting, setPending] = useState(false);
+  const pending = posting || Boolean(session?.submitting);
+
   const [showAcceptedPopup, setShowAcceptedPopup] = useState(false);
   const [rewardUpdate, setRewardUpdate] = useState<RewardSubmissionUpdate | null>(null);
   const [acceptedArtworkReady, setAcceptedArtworkReady] = useState(false);
-  useAutomaticOverlay(pending || showAcceptedPopup || showObjectiveExamConfirm, 100);
+  useAutomaticOverlay(pending || showAcceptedPopup || showObjectiveExamConfirm || showMissingConfirm, 100);
   const [countedForLearningAssignment, setCountedForLearningAssignment] =
     useState(false);
   const [learningAssignmentDetached, setLearningAssignmentDetached] =
     useState(false);
   const [timeExpired, setTimeExpired] = useState(false);
+  const waitingForDraft = draftStatus === "loading" || (readingHistory && draftStatus !== "saved");
   const shouldFinishExamAfterObjectiveSubmit =
     objective && examId !== undefined;
 
@@ -148,8 +222,6 @@ function ProblemSubmitFormContent({
 
     const frame = window.requestAnimationFrame(async () => {
       if (cancelled) return;
-      setDraftLoaded(false);
-      setLoadedStorageKey(null);
       setLoadMessage("");
       setLoadError("");
       setResult(null);
@@ -160,7 +232,31 @@ function ProblemSubmitFormContent({
       setAcceptedArtworkReady(false);
       setCountedForLearningAssignment(false);
       setLearningAssignmentDetached(false);
-      setCode(initialCode);
+      let savedCode: string | null = null;
+      try {
+        savedCode = parseProblemDraft(window.localStorage.getItem(storageKey), storageKey);
+        setDraftStatus(savedCode === null ? "ready" : "saved");
+      } catch {
+        // Never write over a draft we could not read, even if setItem would succeed.
+        storageBlocked.current = true;
+        setDraftStatus("error");
+      }
+      const inMemory = readAnswer?.(problemId);
+      const examCode = source.group?.saved ?? source.group?.previous;
+      const restored = inMemory ?? examCode ?? savedCode ?? source.initialCode;
+      setCode(restored);
+      if (!fromSubmissionId && savedCode === null) saveDraft(restored);
+      if (source.group) {
+        if (inMemory === undefined && savedCode !== null && savedCode !== restored) {
+          // An old device or a reopened exam must not replace a newer server answer.
+          setAlternative({ action: "offer", content: savedCode, localConflict: true });
+          setDraftStatus("ready");
+          setReadingHistory(false);
+          return;
+        }
+        if (inMemory === undefined && examCode == null && savedCode?.trim()) changeAnswer?.(problemId, savedCode);
+        savedCode = restored;
+      }
 
       if (objectiveRefreshStorageKey) {
         let restored = null;
@@ -183,67 +279,66 @@ function ProblemSubmitFormContent({
       }
 
       if (fromSubmissionId) {
+        setLoadMessage("正在读取历史提交，可继续作答。");
         try {
           const response = await fetch(`/api/submissions/${fromSubmissionId}`, { signal: controller.signal });
           const data = await response.json();
           if (cancelled) return;
 
-          if (!response.ok) {
-            throw new Error(data.error ?? "历史代码加载失败");
-          }
+          const historicalCode = parseHistoricalDraft(
+            data.submission, source.draftContext, problemType, problemId, fromSubmissionId,
+          );
+          if (!response.ok || historicalCode === null) throw new Error("历史提交不可用");
 
-          if (data.submission?.problem?.id !== problemId) {
-            throw new Error("历史提交不属于当前题目");
+          // Another tab may have saved a draft while the request was in flight.
+          if (typedCode.current === null && !storageBlocked.current) {
+            try {
+              const latest = parseProblemDraft(window.localStorage.getItem(storageKey), storageKey);
+              if (latest !== null && latest !== savedCode) {
+                setCode(latest);
+                setDraftStatus("saved");
+                savedCode = latest;
+              }
+            } catch {
+              storageBlocked.current = true;
+              setDraftStatus("error");
+            }
           }
-          const historicalExamId =
-            data.submission?.examId ?? data.submission?.exam?.id ?? null;
-          const historicalType =
-            data.submission?.submissionType ??
-            (historicalExamId === null ? "practice" : "exam");
-          if (
-            examId &&
-            (historicalType !== "exam" || historicalExamId !== examId)
-          ) {
-            throw new Error("历史提交不属于当前考试");
+          const choice = resolveHistoricalDraft(typedCode.current ?? savedCode, historicalCode);
+          if (choice.action === "offer") {
+            setAlternative({ action: "offer", content: historicalCode });
+            setLoadMessage("");
+            return;
           }
-          if (!examId && historicalType !== "practice") {
-            throw new Error("考试提交不能加载到日常刷题页");
-          }
-
-          const historicalCode = data.submission.code;
-          if (typeof historicalCode !== "string") throw new Error("历史代码格式不正确");
-          setCode(historicalCode);
+          if (choice.action === "load") editDraft(choice.code);
           setLoadMessage("已加载历史提交代码，你可以继续修改后重新提交。");
-          setDraftLoaded(true);
-          setLoadedStorageKey(storageKey);
-          return;
         } catch {
           if (cancelled) return;
-          setLoadError("历史代码加载失败，请重新进入提交详情页。");
+          setLoadMessage("");
+          setLoadError("历史提交加载失败，当前内容已保留。可从提交详情重新打开。");
+        } finally {
+          if (!cancelled) setReadingHistory(false);
         }
       }
-
-      try {
-        const savedCode = parseProblemDraft(window.localStorage.getItem(storageKey), storageKey);
-        if (savedCode !== null) setCode(savedCode);
-      } catch {
-        setDraftStatus("error");
-      }
-      setDraftLoaded(true);
-      setLoadedStorageKey(storageKey);
     });
 
     return () => {
       cancelled = true;
       controller.abort();
+      flushAnswers?.();
       window.cancelAnimationFrame(frame);
     };
   }, [
-    examId,
+    changeAnswer,
+    editDraft,
+    flushAnswers,
+    readAnswer,
     fromSubmissionId,
-    initialCode,
     objectiveRefreshStorageKey,
     problemId,
+    problemType,
+    saveDraft,
+    source,
     storageKey,
   ]);
 
@@ -255,24 +350,31 @@ function ProblemSubmitFormContent({
     if (!examEndsAt) return;
 
     const endTime = new Date(examEndsAt).getTime();
-    const updateExpired = () => setTimeExpired(Date.now() >= endTime);
+    const offset = examServerNow ? getServerClockOffset(examServerNow, Date.now()) : 0;
+    const updateExpired = () => setTimeExpired(Date.now() + offset >= endTime);
 
     updateExpired();
     const timer = window.setInterval(updateExpired, 1000);
     return () => window.clearInterval(timer);
-  }, [examEndsAt]);
+  }, [examEndsAt, examServerNow]);
 
-  useEffect(() => {
-    if (!draftLoaded || loadedStorageKey !== storageKey) return;
-    let status: "saved" | "error" = "saved";
-    try {
-      window.localStorage.setItem(storageKey, serializeProblemDraft(storageKey, code));
-    } catch {
-      status = "error";
+  function switchDraft() {
+    if (!alternative) return;
+    if (!storageBlocked.current) {
+      try {
+        const latest = parseProblemDraft(window.localStorage.getItem(storageKey), storageKey);
+        if (latest !== null && latest !== code && draftStatus === "saved") {
+          setLoadError("其他页面已更新本机草稿，已暂停切换。请先保留当前内容，再重新打开题目。");
+          return;
+        }
+      } catch {
+        storageBlocked.current = true;
+        setDraftStatus("error");
+      }
     }
-    const frame = window.requestAnimationFrame(() => setDraftStatus(status));
-    return () => window.cancelAnimationFrame(frame);
-  }, [code, draftLoaded, loadedStorageKey, storageKey]);
+    setAlternative({ ...alternative, action: alternative.action === "undo" ? "redo" : "undo", content: code });
+    editDraft(alternative.content);
+  }
 
   useEffect(() => {
     if (!showAcceptedPopup) return;
@@ -287,38 +389,35 @@ function ProblemSubmitFormContent({
   useEffect(() => {
     if (!result) return;
 
-    const frame = window.requestAnimationFrame(() => {
-      const reduceMotion = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
-      resultRef.current?.scrollIntoView({
-        behavior: reduceMotion ? "auto" : "smooth",
-        block: "start",
-      });
-    });
-
     const timer = objectiveRefreshStorageKey ? window.setTimeout(() => {
       try { window.sessionStorage.removeItem(objectiveRefreshStorageKey); } catch { /* 存储失败不影响提交结果。 */ }
     }, 5_000) : undefined;
 
     return () => {
-      window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
   }, [objectiveRefreshStorageKey, result]);
 
   async function submit() {
-    if (shouldFinishExamAfterObjectiveSubmit && !showObjectiveExamConfirm) {
+    if (invalid || pending) return;
+    if (shouldFinishExamAfterObjectiveSubmit) {
       setError("");
       setResult(null);
       setShowObjectiveExamConfirm(true);
       return;
     }
 
-    await submitAnswer({ finishExam: shouldFinishExamAfterObjectiveSubmit });
+    if (answers?.missing.length) {
+      setError("");
+      setShowMissingConfirm(true);
+      return;
+    }
+    await submitAnswer();
   }
 
-  async function submitAnswer({ finishExam }: { finishExam: boolean }) {
+  async function submitAnswer() {
+    if (invalid || pending) return;
+    setShowMissingConfirm(false);
     if (disabled || timeExpired) {
       setError(disabledMessage ?? "考试已结束，不能继续提交");
       return;
@@ -346,25 +445,6 @@ function ProblemSubmitFormContent({
     if (!response.ok) {
       setPending(false);
       setError(data.error ?? "提交失败");
-      return;
-    }
-
-    if (finishExam && examId !== undefined) {
-      const examResponse = await fetch(
-        `/api/exams/${examId}/submit?trigger=objective-complete`,
-        { method: "POST" },
-      );
-      const examData = await examResponse.json().catch(() => ({}));
-      if (!mountedRef.current) return;
-
-      if (!examResponse.ok) {
-        setPending(false);
-        setResult(data.submission);
-        setError(examData.error ?? "答案已提交，但交卷失败，请重试交卷");
-        return;
-      }
-
-      router.push(examData.resultHref ?? `/student/exams/${examId}/result`);
       return;
     }
 
@@ -413,7 +493,7 @@ function ProblemSubmitFormContent({
   }
 
   // AppShell 的入场动画会让内容祖先保留 transform；挂到 body 后，
-  // fixed 遮罩才能始终以当前视口为参照，不受结果区自动滚动影响。
+  // fixed 遮罩才能始终以当前视口为参照，不受工作区滚动影响。
   const acceptedPopup =
     showAcceptedPopup && typeof document !== "undefined"
       ? createPortal(
@@ -470,8 +550,9 @@ function ProblemSubmitFormContent({
       : null;
   const submitButton = (
     <button
-      className="btn btn-primary mt-4 w-full"
-      disabled={pending || disabled || timeExpired}
+      className="btn btn-primary"
+      data-hand-in={shouldFinishExamAfterObjectiveSubmit || undefined}
+      disabled={invalid || showMissingConfirm || pending || disabled || timeExpired || waitingForDraft || showObjectiveExamConfirm || Boolean(session?.oversized.length)}
       onClick={submit}
       type="button"
     >
@@ -483,45 +564,83 @@ function ProblemSubmitFormContent({
   return (
     <>
       {aiEnabled && !objective ? (
-        <ProblemAiAssist
+        <details className="surface p-3" onToggle={event => { if (event.currentTarget.open) setAiOpened(true); }}>
+          <summary className="cursor-pointer text-sm font-bold text-steel">AI 学习助手</summary>
+          {aiOpened && <ProblemAiAssist
           code={code}
           endpoint={aiEndpoint}
           examId={aiExamId ?? examId}
           initialCooldownSeconds={aiCooldownSeconds}
           problemId={problemId}
           studentId={aiStudentId}
-        />
+          />}
+        </details>
       ) : null}
-      <section className={`surface ${objectiveCompact && objective ? "p-4" : "p-5"}`}>
+      <section className={`surface ws-form ${objectiveCompact && objective ? "p-4" : "p-5"}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-black">
-            {objective ? "答案输入" : "C++17 代码"}
+            {objective ? "答题卡" : "C++17 代码"}
           </h2>
-          {objective ? (
-            <p className="mt-1 text-xs font-semibold text-ink-600">
-              每行对应一道小题，只填写一个选项字母，例如 A。
-            </p>
-          ) : null}
         </div>
-        <span className="border border-ink-950/10 bg-white/65 px-2.5 py-1 text-xs font-bold text-ink-700">
-          {objective ? "格式：每行一个答案" : "语言：C++17"}
-        </span>
+        {objective && <span className="text-xs font-bold text-steel">共 {objectiveItems.length} 题</span>}
       </div>
+      {alternative ? (
+        <div className="mt-3 rounded-xl border border-steel/20 bg-steel/5 p-3 text-sm" role="group" aria-label="历史提交与本机草稿">
+          <p className="font-semibold text-ink-900" role="status">
+            {alternative.action === "offer"
+              ? alternative.localConflict ? "已保留本场考试的答案。本机另有一份不同的草稿，可以预览后再选。" : `当前草稿与历史提交 #${fromSubmissionId} 不同，已保留草稿。`
+              : alternative.action === "undo"
+                ? "已切换版本，可在离开本页前恢复原稿。"
+                : "已恢复原草稿，可在离开本页前切回另一版本。"}
+          </p>
+          <details key={alternative.action} className="mt-2">
+            <summary className="cursor-pointer font-semibold text-steel">
+              {alternative.action === "offer" ? alternative.localConflict ? "预览本机草稿" : "预览历史提交" : alternative.action === "undo" ? "预览原草稿" : "预览另一版本"}
+            </summary>
+            <DraftComparison current={code} alternative={alternative.content} />
+          </details>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {alternative.action === "offer" && (
+              <button className="btn btn-primary" type="button" onClick={() => {
+                  if (alternative.localConflict) saveDraft(code);
+                  setAlternative(null);
+                }}>{alternative.localConflict ? "保留本场答案" : "继续当前草稿"}</button>
+            )}
+            <button className="btn btn-secondary" type="button" onClick={switchDraft} disabled={pending || disabled || timeExpired}>
+              {alternative.action === "offer" ? alternative.localConflict ? "载入本机草稿" : "载入历史提交" : alternative.action === "undo" ? "撤销载入，恢复草稿" : "切回另一版本"}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="mt-4">
-        <CodeEditor
-          key={storageKey}
-          height={
-            objective ? objectiveAnswerEditorHeight : "460px"
-          }
-          language={objective ? "plaintext" : "cpp"}
-          value={code}
-          onChange={setCode}
-        />
+        {draftStatus === "loading" ? (
+          <div style={{ height: "min(44dvh, 460px)" }} />
+        ) : objective ? (
+          <ObjectiveAnswerCard
+            ref={card}
+            items={objectiveItems}
+            storageKey={storageKey}
+            value={code}
+            onChange={editDraft}
+            onQuestionChange={workspace?.selectQuestion}
+            disabled={disabled || timeExpired || pending}
+          />
+        ) : (
+          <CodeEditor
+            key={storageKey}
+            height="clamp(240px, 42dvh, 620px)"
+            language="cpp"
+            value={code}
+            onChange={editDraft}
+            readOnly={disabled || timeExpired}
+          />
+        )}
       </div>
       <p className={`mt-2 text-xs font-semibold ${draftStatus === "error" ? "text-amber-800" : "text-ink-600"}`} data-testid="draft-status" role="status">
-        {draftStatus === "loading" ? "正在读取本机草稿…" : draftStatus === "saved" ? "已保存到本机" : "本机草稿保存不可用，请保留当前内容；仍可正常提交。"}
+        {draftStatus === "loading" ? "正在读取本机草稿…" : draftStatus === "ready" ? "输入后自动保存到本机" : draftStatus === "saved" ? "已保存到本机" : "本机草稿保存不可用，请复制保留当前内容。仍可正常提交。"}
       </p>
+      {group && examGroups && <ExamSaveStatus group={group} groups={examGroups} />}
       {loadMessage ? (
         <p className="mt-3 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
           {loadMessage}
@@ -533,12 +652,12 @@ function ProblemSubmitFormContent({
         </p>
       ) : null}
       {objective ? (
-        submitButton
+        <WorkspaceActions>{submitButton}</WorkspaceActions>
       ) : (
         <ProblemRunPanel
           code={code}
-          disabled={disabled || timeExpired}
-          disabledMessage={disabledMessage ?? "考试已结束，不能继续试运行"}
+          disabled={disabled || timeExpired || waitingForDraft}
+          disabledMessage={waitingForDraft ? "正在读取草稿" : disabledMessage ?? "考试已结束，不能继续试运行"}
           examId={examId}
           problemId={problemId}
           sampleCount={sampleCount}
@@ -547,6 +666,20 @@ function ProblemSubmitFormContent({
           {submitButton}
         </ProblemRunPanel>
       )}
+      <WorkspaceActions>
+      {groupError && <p className="text-sm font-bold text-rose-800" role="alert">{groupError}</p>}
+      {showMissingConfirm && (
+        <div className="rounded-md bg-amber-50 p-3 text-sm" role="group" aria-label="漏答确认">
+          <p>还有 {answers?.missing.length} 题未答，空行将按未答提交。</p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" className="btn btn-secondary" onClick={() => {
+              setShowMissingConfirm(false);
+              card.current?.locateIncomplete();
+            }}>检查漏答</button>
+            <button type="button" className="btn btn-primary" disabled={invalid || pending || disabled} onClick={submitAnswer}>仍然提交</button>
+          </div>
+        </div>
+      )}
       {showObjectiveExamConfirm ? (
         <div
           aria-label="确认提交答案并交卷"
@@ -554,14 +687,12 @@ function ProblemSubmitFormContent({
           role="group"
         >
           <h3 className="font-black">确认交卷？</h3>
-          <p className="mt-2 font-semibold leading-6">
-            本次操作会先提交当前答案，然后结束这场选择判断考试。交卷后不能继续修改答案。
-          </p>
+          <ExamAnswerSummary groups={examGroups ?? []} />
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
             <button
               className="btn btn-primary w-full"
-              disabled={pending || disabled || timeExpired}
-              onClick={() => submitAnswer({ finishExam: true })}
+              disabled={invalid || pending || disabled || timeExpired || !session || Boolean(session.oversized.length)}
+              onClick={() => { setShowObjectiveExamConfirm(false); void session?.handIn(); }}
               type="button"
             >
               <SendHorizontal size={16} />
@@ -570,7 +701,7 @@ function ProblemSubmitFormContent({
             <button
               className="btn btn-secondary w-full"
               disabled={pending}
-              onClick={() => setShowObjectiveExamConfirm(false)}
+              onClick={() => { setShowObjectiveExamConfirm(false); workspace?.showAnswer(); }}
               type="button"
             >
               继续作答
@@ -578,6 +709,9 @@ function ProblemSubmitFormContent({
           </div>
         </div>
       ) : null}
+      {session?.submitError && (
+        <p className="mt-3 border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-800" role="alert">{session.submitError}</p>
+      )}
       {error ? (
         <p
           className="mt-3 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700"
@@ -591,12 +725,16 @@ function ProblemSubmitFormContent({
           {disabledMessage ?? "考试已结束，不能继续提交"}
         </p>
       ) : null}
+      {result?.status === "Accepted" && nextProblemHref && !learningAssignmentDetached && (
+        <NavigationLink className="btn btn-secondary" href={nextProblemHref} pendingLabel="正在打开下一题">继续下一题</NavigationLink>
+      )}
+      </WorkspaceActions>
       {result ? (
+        <WorkspaceFeedback title={result.status === "Accepted" ? "提交结果 · 已通过" : "提交结果 · 未通过"}>
         <div
           aria-live="polite"
           className="scroll-mt-4"
           data-testid="submission-result"
-          ref={resultRef}
         >
           {objective ? (
             <ObjectiveSubmissionBreakdown
@@ -623,6 +761,7 @@ function ProblemSubmitFormContent({
             </p>
           ) : null}
         </div>
+        </WorkspaceFeedback>
       ) : null}
       {acceptedPopup}
       {enableRewards && examId === undefined && <RewardAfterAccepted key={problemId} problemId={problemId} suspended={pending || showAcceptedPopup} update={rewardUpdate} />}

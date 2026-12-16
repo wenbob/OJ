@@ -102,6 +102,7 @@ test("announcement publishing, persistent reads, overlay queue, exam suppression
 
     await seedBrowserDraft(student, { userId: 6, role: "student", scope: "practice" }, "objective", 112, "A");
     await student.goto("/student/problems/112");
+    await student.getByRole("button", { name: "作答", exact: true }).click();
     await student.getByRole("button", { name: "提交答案", exact: true }).click();
     const reward = student.getByRole("dialog", { name: "通过奖励" });
     await expect(reward).toBeVisible();

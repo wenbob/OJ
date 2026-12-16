@@ -3,9 +3,9 @@ import { NextRequest } from "next/server";
 import { createSessionToken } from "./auth";
 import { judgeObjectiveSubmission, type ObjectiveItem } from "./objectiveProblem";
 import { compareCode, trainingChoices } from "./learningTraining";
-import { previewOrPublishPractice } from "./objectivePractice";
+import { gradePractice, previewOrPublishPractice } from "./objectivePractice";
 import { readArchive, historyFor, diagnose, commonGroups } from "./learningArchive";
-import { drillFilters, groupTopicValues, repeatThreshold } from "./archiveShared";
+import { drillFilters, groupTopicValues, pickKey, repeatThreshold } from "./archiveShared";
 import { GET, POST } from "@/app/api/learning-archive/route";
 import { prisma } from "./prisma";
 
@@ -259,6 +259,10 @@ it("keeps teacher diagnoses separate from reflections, validates author, item an
   expect((await api(2, "", { ...note, submissionId: 11, item: 2 })).status).toBe(200);
   expect((await api(3, "action=archive")).status).toBe(404);
   expect((await api(1, "action=choices")).status).toBe(404);
+  expect((await api(1, "action=individual")).status).toBe(404);
+  const individual = await api(2, "action=individual");
+  expect(individual.status).toBe(200);
+  expect(Object.keys(await individual.json())).toEqual(["suggested"]);
   expect((await api(1, "action=groups")).status).toBe(404);
   const detail = "action=history&problemId=1&anchor=s2-0";
   const staff = await (await api(2, detail)).json();
@@ -315,9 +319,16 @@ it("blocks access during exams and excludes invalid historical audience links ac
   expect((await list("issue=relapse")).total).toBe(0);
   expect((await api(2, "action=compare&problemId=1&left=2&right=3")).status).toBe(400);
   expect((await api(1, "", { submissionId: 2, item: 0, reason: "审题", note: "test" })).status).toBe(404);
-  await prisma.examRecord.create({ data: { examId: exam.id, userId: 1, status: "in_progress" } });
+  const examRecord = await prisma.examRecord.create({ data: { examId: exam.id, userId: 1, status: "in_progress" } });
   expect((await api(1, "action=archive")).status).toBe(403);
   expect((await api(1, "", { submissionId: 4, item: 0, reason: "审题", note: "test" })).status).toBe(403);
+  await prisma.examRecord.update({ where: { id: examRecord.id }, data: { status: "submitted", submittedAt: new Date() } });
+});
+
+it("validates the optional exclusion list for changing suggestions", async () => {
+  for (const omit of ["not json", "{}", "[1]", '["1-2-3"]', JSON.stringify(Array(201).fill("1-0"))]) {
+    await expect(trainingChoices(3, new URLSearchParams({ omit }))).rejects.toThrow("换题范围无效");
+  }
 });
 
 it("rotates programming homework by actual deliveries before truncating, keeping manual pages stable", async () => {
@@ -335,6 +346,18 @@ it("rotates programming homework by actual deliveries before truncating, keeping
   }
   const choices = (page = 1) => trainingChoices(studentId, q("ratio=100&search=编程轮换&size=6&page=" + page));
   const manual = await choices();
+  const replace = (omit: string[]) => trainingChoices(studentId,
+    new URLSearchParams({ ratio: "100", search: "编程轮换", size: "6", omit: JSON.stringify(omit) }));
+  const omitted = manual.suggested.map(pickKey);
+  const second = await replace(omitted);
+  expect(second.rows).toEqual(manual.rows);
+  expect(second.suggested).toHaveLength(6);
+  expect(second.suggested.every((p) => !omitted.includes(pickKey(p)) && p.sentCount === 0)).toBe(true);
+  const last = await replace([...omitted, ...second.suggested.map(pickKey)]);
+  expect(last.suggested).toHaveLength(5);
+  expect(last.unsent).toBe(5);
+  expect((await replace(testIds.map(id => id + "-0"))).suggested).toEqual([]);
+  expect(await choices()).toEqual(manual);
   const seen = new Map(testIds.map(id => [id, 0]));
   for (let index = 0; index < 6; index++) {
     const data = await choices(index % 2 + 1);
@@ -351,6 +374,11 @@ it("rotates programming homework by actual deliveries before truncating, keeping
         completedAt: sentAt, createdAt: sentAt,
       })) },
     } });
+    if (!index) {
+      expect((await choices()).rows[0]).toMatchObject({
+        sentCount: 1, lastSent: sentAt.getTime(), lastResult: "passed",
+      });
+    }
     for (const id of selected) seen.set(id, seen.get(id)! + 1);
     expect(Math.max(...seen.values()) - Math.min(...seen.values())).toBeLessThanOrEqual(1);
   }
@@ -379,6 +407,13 @@ it("rotates objective mistakes across papers, quiz/review and recipients without
   await make(301, paper.slice(0, 6).map(x => ({ ...x, score: 5 })));
   const choices = (id = 3, search = "客观轮换", ratio = 100) =>
     trainingChoices(id, new URLSearchParams({ type: "objective", size: "6", search, ratio: String(ratio) }));
+  const before = await choices();
+  const changed = await trainingChoices(3, new URLSearchParams({
+    type: "objective", size: "10", search: "客观轮换300", ratio: "100",
+    omit: JSON.stringify([1, 2, 3, 4, 5, 6].map(i => "301-" + i)),
+  }));
+  expect(changed.suggested.map(p => p.caseIndex)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+  expect(before.suggested.every(p => p.sentCount === 0 && !p.lastSent && !p.lastResult)).toBe(true);
   const expected = [6, 6, 1, 0, 0];
   const counts = paper.map(() => 0);
   for (const [round, unsent] of expected.entries()) {
@@ -403,9 +438,20 @@ it("rotates objective mistakes across papers, quiz/review and recipients without
       expect((await choices(3, "客观轮换301")).unsent).toBe(0);
       expect((await choices(1, "客观轮换301", 0)).unsent).toBe(0);
       expect((await choices(1, "客观轮换300", 0)).unsent).toBe(6);
+      const pending = (await choices(3, "客观轮换301")).suggested[0];
+      expect(pending).toMatchObject({ sentCount: 1, lastResult: "pending", lastSent: expect.any(Number) });
+      await gradePractice(1, saved.id!, {
+        requestId: "rotation-results", attemptCount: 0, answers: ["A", "B", "B", "A", "A", "A"],
+      });
+      const graded = (await choices(1, "客观轮换301")).rows;
+      expect(graded.find(x => x.caseIndex === 1)).toMatchObject({
+        sentCount: 1, lastSent: pending.lastSent, lastResult: "passed",
+      });
+      expect(graded.find(x => x.caseIndex === 2)?.lastResult).toBe("incorrect");
+      expect((await choices(3, "客观轮换301")).suggested[0]).toEqual(pending);
     }
   }
-  expect((await choices(1, "客观轮换301", 0)).suggested.every(x => x.reason.includes("已发 1 次"))).toBe(true);
+  expect((await choices(1, "客观轮换301")).rows.filter(x => x.reason.includes("已发 1 次"))).toHaveLength(6);
   await prisma.problem.update({ where: { id: 301 }, data: {
     objectiveItems: JSON.stringify([{ ...paper[0], stem: "同一位置的全新题干" }]),
   } });

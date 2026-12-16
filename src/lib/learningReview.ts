@@ -1,246 +1,205 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import { accessibleAttempt } from "./archiveAudience";
+import { asNumbers, timeMs } from "./learningArchive";
+import type { ProblemType } from "./objectiveProblem";
+import { buildPaginationMeta, readPaginationFromObject } from "./pagination";
 import { prisma } from "./prisma";
 
-type DbClient = typeof prisma | Prisma.TransactionClient;
-
-export type LearningReviewStatus = "pending" | "conquered";
-
-export type LearningReviewProblemInput = {
-  category: string;
-  difficulty: string;
-  id: number;
-  problemType: string;
-  title: string;
+const { sql } = Prisma;
+type ReviewDb = Pick<Prisma.TransactionClient, "$queryRaw">;
+export type LearningReviewStatus = "pending" | "revisit" | "conquered";
+type ReviewFilter = {
+  category?: string;
+  problemType?: ProblemType;
+  status?: LearningReviewStatus | "all";
+  page?: number;
+  pageSize?: number;
 };
 
-export type LearningReviewSubmissionInput = {
-  createdAt: Date;
-  id: number;
+type ReviewCounts = {
+  acceptedProblemCount: number;
+  attemptedProblemCount: number;
+  conqueredProblemCount: number;
+  mistakeProblemCount: number;
+  pendingProblemCount: number;
+  revisitProblemCount: number;
+  totalFailedAttemptCount: number;
+};
+
+type CategoryRow = ReviewCounts & {
+  category: string;
+  problemType: ProblemType;
+};
+
+type ReviewRow = {
   problemId: number;
-  status: string;
-  submissionType: string;
-};
-
-export type LearningReviewEntry = {
-  attemptCount: number;
   category: string;
+  problemType: ProblemType;
   difficulty: string;
+  title: string;
+  attemptCount: number;
   failedAttemptCount: number;
-  firstAcceptedAt: Date | null;
+  firstAcceptedAt: number | string | null;
   latestStatus: string;
   latestSubmissionId: number;
   latestSubmissionType: string;
-  latestSubmittedAt: Date;
-  problemId: number;
-  problemType: string;
-  resumeSubmissionId: number | null;
+  latestSubmittedAt: number;
+  resumeSubmissionId: number | string | null;
   status: LearningReviewStatus;
-  title: string;
 };
 
-export type WeakCategorySummary = {
-  acceptedProblemCount: number;
-  attemptedProblemCount: number;
-  category: string;
-  failedAttemptCount: number;
-  masteryPercent: number;
-  mistakeProblemCount: number;
-  pendingProblemCount: number;
-};
-
-export type StudentLearningReview = {
-  entries: LearningReviewEntry[];
-  summary: {
-    acceptedProblemCount: number;
-    attemptedProblemCount: number;
-    conqueredProblemCount: number;
-    mistakeProblemCount: number;
-    pendingProblemCount: number;
-    totalFailedAttemptCount: number;
-    weakCategoryCount: number;
-  };
-  weakCategories: WeakCategorySummary[];
-};
-
-function compareSubmissions(
-  left: LearningReviewSubmissionInput,
-  right: LearningReviewSubmissionInput,
-) {
-  const timeOrder = left.createdAt.getTime() - right.createdAt.getTime();
-  return timeOrder || left.id - right.id;
+// The review book counts whole problems, including objective groups. The
+// archive handles individual questions and standalone quizzes separately.
+// Use the same clock, tie-breaker and exam audience as the archive.
+function reviewFacts(userId: number) {
+  return sql`WITH attempts AS (
+    SELECT s.problemId, COUNT(*) attemptCount,
+      COUNT(*) FILTER (WHERE s.status <> 'Accepted') failedAttemptCount,
+      MIN(${timeMs(sql`s.createdAt`)}) FILTER (WHERE s.status = 'Accepted') firstAcceptedAt
+    FROM Submission s
+    WHERE s.userId = ${userId} AND ${accessibleAttempt}
+    GROUP BY s.problemId
+  ), facts AS (
+    SELECT a.*, p.problemType, COALESCE(NULLIF(TRIM(p.category), ''), '未分类') category,
+      latest.id latestSubmissionId, latest.status latestStatus,
+      latest.submissionType latestSubmissionType, ${timeMs(sql`latest.createdAt`)} latestSubmittedAt,
+      CASE WHEN a.firstAcceptedAt IS NULL THEN 'pending'
+           WHEN latest.status <> 'Accepted' THEN 'revisit'
+           ELSE 'conquered' END status
+    FROM attempts a JOIN Problem p ON p.id = a.problemId
+    JOIN Submission latest ON latest.id = (
+      SELECT s.id FROM Submission s
+      WHERE s.userId = ${userId} AND s.problemId = a.problemId AND ${accessibleAttempt}
+      ORDER BY ${timeMs(sql`s.createdAt`)} DESC, s.id DESC LIMIT 1
+    )
+    WHERE p.archivedAt IS NULL
+  )`;
 }
 
-export function buildStudentLearningReview({
-  problems,
-  submissions,
-}: {
-  problems: LearningReviewProblemInput[];
-  submissions: LearningReviewSubmissionInput[];
-}): StudentLearningReview {
-  const problemsById = new Map(problems.map((problem) => [problem.id, problem]));
-  const submissionsByProblemId = new Map<number, LearningReviewSubmissionInput[]>();
+const openCounts = sql`
+  COUNT(*) FILTER (WHERE status = 'pending') pendingProblemCount,
+  COUNT(*) FILTER (WHERE status = 'revisit') revisitProblemCount`;
 
-  for (const submission of submissions) {
-    if (!problemsById.has(submission.problemId)) continue;
-    const problemSubmissions = submissionsByProblemId.get(submission.problemId) ?? [];
-    problemSubmissions.push(submission);
-    submissionsByProblemId.set(submission.problemId, problemSubmissions);
-  }
-
-  const categoryStats = new Map<
-    string,
-    Omit<WeakCategorySummary, "masteryPercent">
-  >();
-  const entries: LearningReviewEntry[] = [];
-  let acceptedProblemCount = 0;
-  let totalFailedAttemptCount = 0;
-
-  for (const [problemId, unsortedSubmissions] of submissionsByProblemId) {
-    const problem = problemsById.get(problemId);
-    if (!problem || unsortedSubmissions.length === 0) continue;
-
-    const problemSubmissions = [...unsortedSubmissions].sort(compareSubmissions);
-    const failedSubmissions = problemSubmissions.filter(
-      (submission) => submission.status !== "Accepted",
-    );
-    const acceptedSubmissions = problemSubmissions.filter(
-      (submission) => submission.status === "Accepted",
-    );
-    const accepted = acceptedSubmissions.length > 0;
-    const category = problem.category.trim() || "未分类";
-    const categorySummary = categoryStats.get(category) ?? {
-      acceptedProblemCount: 0,
-      attemptedProblemCount: 0,
-      category,
-      failedAttemptCount: 0,
-      mistakeProblemCount: 0,
-      pendingProblemCount: 0,
-    };
-
-    categorySummary.attemptedProblemCount += 1;
-    categorySummary.failedAttemptCount += failedSubmissions.length;
-    if (accepted) {
-      acceptedProblemCount += 1;
-      categorySummary.acceptedProblemCount += 1;
-    } else {
-      categorySummary.pendingProblemCount += 1;
-    }
-    if (failedSubmissions.length > 0) {
-      categorySummary.mistakeProblemCount += 1;
-    }
-    categoryStats.set(category, categorySummary);
-    totalFailedAttemptCount += failedSubmissions.length;
-
-    // A first-try Accepted problem is mastered, not a mistake-book entry.
-    if (failedSubmissions.length === 0) continue;
-
-    const latestSubmission = problemSubmissions.at(-1)!;
-    const resumeSubmission = problemSubmissions
-      .filter((submission) => submission.submissionType === "practice")
-      .at(-1);
-
-    entries.push({
-      attemptCount: problemSubmissions.length,
-      category,
-      difficulty: problem.difficulty,
-      failedAttemptCount: failedSubmissions.length,
-      firstAcceptedAt: acceptedSubmissions[0]?.createdAt ?? null,
-      latestStatus: latestSubmission.status,
-      latestSubmissionId: latestSubmission.id,
-      latestSubmissionType: latestSubmission.submissionType,
-      latestSubmittedAt: latestSubmission.createdAt,
-      problemId,
-      problemType: problem.problemType,
-      resumeSubmissionId: resumeSubmission?.id ?? null,
-      status: accepted ? "conquered" : "pending",
-      title: problem.title,
-    });
-  }
-
-  entries.sort((left, right) => {
-    if (left.status !== right.status) return left.status === "pending" ? -1 : 1;
-    const latestOrder = right.latestSubmittedAt.getTime() - left.latestSubmittedAt.getTime();
-    if (latestOrder !== 0) return latestOrder;
-    return left.problemId - right.problemId;
-  });
-
-  const weakCategories = Array.from(categoryStats.values())
-    .filter((category) => category.mistakeProblemCount > 0)
-    .map((category) => ({
-      ...category,
-      masteryPercent: Math.round(
-        (category.acceptedProblemCount / category.attemptedProblemCount) * 100,
-      ),
-    }))
-    .sort((left, right) => {
-      if (right.pendingProblemCount !== left.pendingProblemCount) {
-        return right.pendingProblemCount - left.pendingProblemCount;
-      }
-      if (left.masteryPercent !== right.masteryPercent) {
-        return left.masteryPercent - right.masteryPercent;
-      }
-      if (right.failedAttemptCount !== left.failedAttemptCount) {
-        return right.failedAttemptCount - left.failedAttemptCount;
-      }
-      return left.category.localeCompare(right.category, "zh-Hans-CN");
-    });
-
-  const pendingProblemCount = entries.filter((entry) => entry.status === "pending").length;
-  const conqueredProblemCount = entries.length - pendingProblemCount;
-
-  return {
-    entries,
-    summary: {
-      acceptedProblemCount,
-      attemptedProblemCount: submissionsByProblemId.size,
-      conqueredProblemCount,
-      mistakeProblemCount: entries.length,
-      pendingProblemCount,
-      totalFailedAttemptCount,
-      weakCategoryCount: weakCategories.length,
-    },
-    weakCategories,
+// 复用同一份可见题目事实。首页只带回两个计数和至多一条日常编程入口，代码留在题目页鉴权后读取。
+export async function getStudentLearningReviewSummary(userId: number, db: ReviewDb = prisma) {
+  type HomeRow = Pick<ReviewCounts, "pendingProblemCount" | "revisitProblemCount"> & {
+    problemId: number | null;
+    submissionId: number | null;
+    title: string | null;
   };
+  const [row] = asNumbers<HomeRow[]>(await db.$queryRaw(sql`${reviewFacts(userId)}, totals AS (
+    SELECT ${openCounts} FROM facts
+  ), daily AS (
+    SELECT f.problemId, f.latestSubmissionId submissionId
+    FROM facts f JOIN Submission last ON last.id = f.latestSubmissionId
+    WHERE f.problemType = 'programming' AND f.latestStatus <> 'Accepted'
+      AND f.latestSubmissionType = 'practice' AND last.examId IS NULL AND last.learningAssignmentId IS NULL
+    ORDER BY f.latestSubmittedAt DESC, f.latestSubmissionId DESC LIMIT 1
+  )
+  SELECT totals.*, daily.problemId, daily.submissionId, p.title
+  FROM totals LEFT JOIN daily ON 1 = 1 LEFT JOIN Problem p ON p.id = daily.problemId`));
+  const { pendingProblemCount, revisitProblemCount, problemId, submissionId, title } = row;
+  return {
+    pendingProblemCount, revisitProblemCount,
+    resume: problemId !== null && submissionId !== null && title !== null ? { problemId, submissionId, title } : null,
+  };
+}
+
+export type StudentReviewSummary = Awaited<ReturnType<typeof getStudentLearningReviewSummary>>;
+
+function reviewCondition(filter: ReviewFilter) {
+  const conditions = [sql`failedAttemptCount > 0`];
+  if (filter.category) conditions.push(sql`category = ${filter.category}`);
+  if (filter.problemType) conditions.push(sql`problemType = ${filter.problemType}`);
+  if (filter.status && filter.status !== "all") conditions.push(sql`status = ${filter.status}`);
+  return Prisma.join(conditions, " AND ");
+}
+
+const counts = sql`${openCounts},
+  COUNT(*) attemptedProblemCount,
+  COUNT(*) FILTER (WHERE firstAcceptedAt IS NOT NULL) acceptedProblemCount,
+  COUNT(*) FILTER (WHERE failedAttemptCount > 0) mistakeProblemCount,
+  COUNT(*) FILTER (WHERE failedAttemptCount > 0 AND status = 'conquered') conqueredProblemCount,
+  COALESCE(SUM(failedAttemptCount), 0) totalFailedAttemptCount`;
+
+function countsOf(row: ReviewCounts): ReviewCounts {
+  return {
+    attemptedProblemCount: row.attemptedProblemCount,
+    acceptedProblemCount: row.acceptedProblemCount,
+    mistakeProblemCount: row.mistakeProblemCount,
+    pendingProblemCount: row.pendingProblemCount,
+    revisitProblemCount: row.revisitProblemCount,
+    conqueredProblemCount: row.conqueredProblemCount,
+    totalFailedAttemptCount: row.totalFailedAttemptCount,
+  };
+}
+
+// The unfiltered summary and per-category statistics share a single scan
+// of attempts. Categories include first-try passes in the denominator.
+async function readStats(db: ReviewDb, userId: number, condition: Prisma.Sql) {
+  const [overall, ...categories] = asNumbers<[ReviewCounts & { total: number }, ...CategoryRow[]]>(
+    await db.$queryRaw(sql`${reviewFacts(userId)}
+      SELECT NULL category, NULL problemType, ${counts}, COUNT(*) FILTER (WHERE ${condition}) total
+      FROM facts
+      UNION ALL
+      SELECT category, problemType, ${counts}, NULL total
+      FROM facts GROUP BY category, problemType HAVING SUM(failedAttemptCount) > 0`),
+  );
+  const weakCategories = categories.map((row) => ({
+    ...countsOf(row),
+    category: row.category,
+    problemType: row.problemType,
+    passRatePercent: Math.round(100 * row.acceptedProblemCount / row.attemptedProblemCount),
+  })).sort((a, b) =>
+    b.pendingProblemCount - a.pendingProblemCount ||
+    b.revisitProblemCount - a.revisitProblemCount ||
+    a.passRatePercent - b.passRatePercent ||
+    b.totalFailedAttemptCount - a.totalFailedAttemptCount ||
+    a.category.localeCompare(b.category, "zh-Hans-CN") || a.problemType.localeCompare(b.problemType),
+  );
+  return { summary: countsOf(overall), total: overall.total, weakCategories };
 }
 
 export async function getStudentLearningReview(
   userId: number,
-  db: DbClient = prisma,
+  filter: ReviewFilter = {},
+  db: typeof prisma = prisma,
 ) {
-  const submissions = await db.submission.findMany({
-    where: { userId, problem: { archivedAt: null } },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: {
-      createdAt: true,
-      id: true,
-      problemId: true,
-      status: true,
-      submissionType: true,
-      problem: {
-        select: {
-          category: true,
-          difficulty: true,
-          id: true,
-          problemType: true,
-          title: true,
-        },
-      },
-    },
+  const requested = readPaginationFromObject({
+    page: filter.page?.toString(),
+    pageSize: filter.pageSize?.toString(),
   });
+  const condition = reviewCondition(filter);
 
-  const problemsById = new Map<number, LearningReviewProblemInput>();
-  for (const submission of submissions) {
-    problemsById.set(submission.problem.id, submission.problem);
-  }
-
-  return buildStudentLearningReview({
-    problems: Array.from(problemsById.values()),
-    submissions: submissions.map((submission) => ({
-      createdAt: submission.createdAt,
-      id: submission.id,
-      problemId: submission.problemId,
-      status: submission.status,
-      submissionType: submission.submissionType,
-    })),
+  // Count, filters and page observe one SQLite snapshot even on a concurrent submit.
+  return db.$transaction(async (tx) => {
+    const { summary, total, weakCategories } = await readStats(tx, userId, condition);
+    const page = Math.min(requested.page, Math.max(1, Math.ceil(total / requested.pageSize)));
+    const pagination = buildPaginationMeta({ page, pageSize: requested.pageSize, total });
+    const rows = total === 0 ? [] : asNumbers<ReviewRow[]>(
+      await tx.$queryRaw(sql`${reviewFacts(userId)}, visible AS (
+        SELECT * FROM facts WHERE ${condition}
+        ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'revisit' THEN 1 ELSE 2 END,
+          latestSubmittedAt DESC, latestSubmissionId DESC
+        LIMIT ${pagination.pageSize} OFFSET ${(page - 1) * pagination.pageSize}
+      )
+      SELECT v.*, p.title, p.difficulty, (
+        SELECT s.id FROM Submission s
+        WHERE s.userId = ${userId} AND s.problemId = v.problemId
+          AND s.submissionType = 'practice' AND s.examId IS NULL
+        ORDER BY ${timeMs(sql`s.createdAt`)} DESC, s.id DESC LIMIT 1
+      ) resumeSubmissionId
+      FROM visible v JOIN Problem p ON p.id = v.problemId
+      ORDER BY CASE v.status WHEN 'pending' THEN 0 WHEN 'revisit' THEN 1 ELSE 2 END,
+        v.latestSubmittedAt DESC, v.latestSubmissionId DESC`),
+    );
+    const entries = rows.map((row) => ({
+      ...row,
+      // Prisma may decode a nullable SQLite expression as numeric text when the first row is NULL.
+      resumeSubmissionId: row.resumeSubmissionId === null ? null : Number(row.resumeSubmissionId),
+      firstAcceptedAt: row.firstAcceptedAt === null ? null : new Date(Number(row.firstAcceptedAt)),
+      latestSubmittedAt: new Date(row.latestSubmittedAt),
+    }));
+    return { entries, pagination, summary, weakCategories };
   });
 }

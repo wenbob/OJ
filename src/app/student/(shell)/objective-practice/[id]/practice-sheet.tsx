@@ -1,17 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, CheckCircle2, RotateCcw } from "lucide-react";
 import { UiBadge } from "@/components/UiBadge";
 import { ProblemRichText } from "@/components/ProblemRichText";
+import { ObjectiveAnswerCard, type ObjectiveAnswerCardHandle } from "@/components/ObjectiveAnswerCard";
+import { analyzeObjectiveAnswers } from "@/lib/objectiveAnswerCard";
 import { practiceDate, type PracticeAttempt, type PracticeDetail } from "@/lib/objectivePracticeShared";
 
 function validDraft(task: PracticeDetail, key: string) {
   try {
     const values: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (values && typeof values === "object" && "version" in values && values.version === 2
+      && "text" in values && typeof values.text === "string") return values.text;
+    // 第一版复习单草稿按题号保存数组，保留中间空行。
     if (Array.isArray(values) && values.length === task.items.length && values.every((value, i) =>
-      value === "" || task.items[i].options.some(o => o.label === value))) return values as string[];
+      value === "" || task.items[i].options.some(o => o.label === value))) return values.join("\n");
   } catch {
     // A disabled or full browser store must not prevent answering.
   }
@@ -24,7 +29,9 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
   const latest = task.attempts[0];
   const canEdit = !task.paused && !task.overdue && !task.completedAt;
   const [review, setReview] = useState<PracticeAttempt | null>(latest ?? null);
-  const [answers, setAnswers] = useState<string[]>(latest?.answers ?? task.items.map(() => ""));
+  const [value, setValue] = useState(latest?.answers.join("\n") ?? "");
+  const [loaded, setLoaded] = useState(false);
+  const card = useRef<ObjectiveAnswerCardHandle>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [localError, setLocalError] = useState(false);
@@ -32,25 +39,25 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
   const [confirm, setConfirm] = useState(false);
 
   useEffect(() => {
-    if (!canEdit) return;
+    if (!canEdit || loaded) return;
     const frame = window.requestAnimationFrame(() => {
       const saved = validDraft(task, key);
-      if (saved) {
-        setAnswers(saved);
+      if (saved !== null) {
+        setValue(saved);
         setReview(null);
       }
+      setLoaded(true);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [canEdit, key, task]);
+  }, [canEdit, loaded, key, task]);
 
-  function choose(index: number, value: string) {
-    if (pending || !canEdit || review) return;
-    const next = answers.map((answer, i) => i === index ? value : answer);
-    setAnswers(next);
+  function edit(next: string) {
+    if (pending || !canEdit || review || !loaded) return;
+    setValue(next);
     setConfirm(false);
     setError("");
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      localStorage.setItem(key, JSON.stringify({ version: 2, text: next }));
       setLocalError(false);
     } catch { setLocalError(true); }
   }
@@ -62,11 +69,11 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
   }
 
   async function submit() {
-    if (pending || !canEdit || review) return;
-    const first = answers.indexOf("");
-    if (first !== -1) {
-      setError(`第 ${first + 1} 题还没有作答`);
-      jump(first);
+    if (pending || !canEdit || review || !loaded) return;
+    const { answers, errors, missing } = analyzeObjectiveAnswers(value, task.items);
+    if (errors.length || missing.length) {
+      setError(errors.length ? "请修正批量输入中的错误行" : `第 ${missing[0]} 题还没有作答`);
+      card.current?.locateIncomplete();
       return;
     }
     if (!confirm && task.mode === "quiz") {
@@ -89,7 +96,10 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
         return;
       }
       if (!Array.isArray(result.correct) || result.correct.length !== answers.length) throw new Error();
-      try { localStorage.removeItem(key); } catch { /* The next attempt uses a new key. */ }
+      try {
+        localStorage.removeItem(key);
+        localStorage.removeItem(key + ":checks:v1");
+      } catch { /* The next attempt uses a new key. */ }
       setReview(result);
       router.refresh();
       document.getElementById("practice-progress")?.scrollIntoView({ block: "start" });
@@ -98,9 +108,29 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
     } finally { setPending(false); }
   }
 
-  const shown = review?.answers ?? answers;
-  const answered = shown.filter(Boolean).length;
-  const firstBlank = answers.indexOf("");
+  if (canEdit && !review) {
+    return (
+      <>
+        <section className="surface grid min-w-0 scroll-mt-20 gap-3 p-4 sm:p-5" id="practice-progress">
+          {loaded ? (
+            <ObjectiveAnswerCard ref={card} storageKey={key} value={value} onChange={edit} disabled={pending} items={task.items}
+              initialQuestion={Math.max(0, latest?.correct.indexOf(false) ?? 0) + 1} />
+          ) : <p role="status" className="text-sm text-ink-600">正在读取本机草稿…</p>}
+          {localError && <p role="status" className="text-sm text-amber-700">当前浏览器无法保存草稿，请在离开前提交。</p>}
+        </section>
+        <div className="surface sticky bottom-2 z-10 flex min-w-0 flex-wrap items-center justify-end gap-2 p-3 text-sm">
+          {error && <p role="alert" className="mr-auto text-rose-700">{error}</p>}
+          {confirm && <span className="mr-auto text-clay">小测交卷后无法修改。</span>}
+          {confirm && <button type="button" disabled={pending} className="btn btn-secondary" onClick={() => setConfirm(false)}>继续检查</button>}
+          <button className="btn btn-primary" type="button" disabled={pending || !loaded} onClick={submit}>
+            {pending ? "正在批改…" : confirm ? "确认交卷" : "提交答案"} <ArrowRight size={16} />
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  const shown = review?.answers ?? task.items.map(() => "");
   const complete = task.completedAt || (review && (task.mode === "quiz" || review.correctCount === task.itemCount));
   return (
     <>
@@ -112,7 +142,7 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
             {task.overdue && !complete && <UiBadge tone="neutral">任务已截止</UiBadge>}
             {review ? (
               <span>第 {review.attemptNumber} 次 · 答对 {review.correctCount}/{task.itemCount} · {review.score}/{task.totalScore} 分</span>
-            ) : task.items.length ? <span>已答 {answered} · 未答 {task.itemCount - answered}</span> : null}
+            ) : task.items.length ? <span>未答 {task.itemCount}</span> : null}
           </div>
           {review && task.attempts.length > 1 && (
             <label className="grid max-w-full gap-1 text-xs text-ink-600">
@@ -126,8 +156,8 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
             </label>
           )}
           {review && canEdit && !complete && (
-            <button type="button" className="btn btn-primary" disabled={review.attemptNumber > task.attemptCount}
-              onClick={() => { setReview(null); setError(""); jump(Math.max(0, latest?.correct.indexOf(false) ?? 0)); }}>
+            <button type="button" className="btn btn-primary" disabled={!loaded || review.attemptNumber > task.attemptCount}
+              onClick={() => { setReview(null); setError(""); }}>
               <RotateCcw size={15} />订正最近一次作答
             </button>
           )}
@@ -144,7 +174,6 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
             );
           })}
         </div>
-        {localError && <p role="status" className="text-sm text-amber-700">当前浏览器无法保存草稿，请在离开前提交。</p>}
       </section>
       {task.items.map((item, index) => (
         <article key={index} tabIndex={-1} id={"practice-item-" + index}
@@ -154,15 +183,15 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
             {review && <UiBadge tone={review.correct[index] ? "success" : "danger"}>你选了 {shown[index]} · {review.correct[index] ? "答对" : "答错"}</UiBadge>}
           </div>
           <ProblemRichText value={item.stem} className="min-w-0 font-bold leading-7 [overflow-wrap:anywhere]" codeClassName="text-sm" />
-          <fieldset disabled={!canEdit || !!review || pending} className="grid min-w-0 gap-2 sm:grid-cols-2">
+          <fieldset disabled className="grid min-w-0 gap-2 sm:grid-cols-2">
             <legend className="sr-only">第 {index + 1} 题选项</legend>
             {item.options.map(option => (
               <label key={option.label} className={`grid min-w-0 grid-cols-[auto_1.2rem_minmax(0,1fr)] items-start gap-2 rounded-md border p-3 text-sm focus-within:outline focus-within:outline-steel ${
                 shown[index] === option.label ? "border-steel bg-steel/10" : "border-ink-950/10"
-              } ${canEdit && !review ? "cursor-pointer hover:bg-steel/5" : ""}`}>
+              }`}>
                 <input className="mt-1 h-4 w-4 accent-steel" type="radio" name={`practice-${index}`}
                   aria-label={`第 ${index + 1} 题选项 ${option.label}`} aria-describedby={`option-${index}-${option.label}`}
-                  value={option.label} checked={shown[index] === option.label} onChange={() => choose(index, option.label)} />
+                  value={option.label} checked={shown[index] === option.label} readOnly />
                 <b className="leading-6 text-steel">{option.label}</b>
                 <div id={`option-${index}-${option.label}`} className="min-w-0">
                   <ProblemRichText className="min-w-0 leading-6 [overflow-wrap:anywhere]" codeClassName="text-xs" value={option.text} />
@@ -172,18 +201,6 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
           </fieldset>
         </article>
       ))}
-      {canEdit && !review && (
-        <div className="surface sticky bottom-2 z-10 flex min-w-0 flex-wrap items-center justify-between gap-2 p-3 text-sm">
-          <span>已答 {answered}/{task.itemCount} 题</span>
-          {firstBlank >= 0 && <button className="font-bold text-steel" type="button" onClick={() => jump(firstBlank)}>定位未答题</button>}
-          {error && <p role="alert" className="text-rose-700">{error}</p>}
-          {confirm && <span className="text-clay">小测交卷后无法修改。</span>}
-          {confirm && <button type="button" disabled={pending} className="btn btn-secondary" onClick={() => setConfirm(false)}>继续检查</button>}
-          <button className="btn btn-primary" type="button" disabled={pending} onClick={submit}>
-            {pending ? "正在批改…" : confirm ? "确认交卷" : "提交答案"} <ArrowRight size={16} />
-          </button>
-        </div>
-      )}
     </>
   );
 }

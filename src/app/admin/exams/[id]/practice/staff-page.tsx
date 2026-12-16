@@ -11,6 +11,7 @@ import { CopyProblemButton } from "@/components/CopyProblemButton";
 import { ObjectiveProblemContent } from "@/components/ObjectiveProblemContent";
 
 import { ProblemSamples } from "@/components/ProblemSamples";
+import { ProblemWorkspace } from "@/components/ProblemWorkspace";
 import { ProblemSubmitForm } from "@/components/ProblemSubmitForm";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import {
@@ -30,6 +31,7 @@ import {
   normalizeProblemType,
   parseObjectiveItems,
 } from "@/lib/objectiveProblem";
+import { getNextExamProblemHref } from "@/lib/nextProblem";
 import { prisma } from "@/lib/prisma";
 import { getLatestAcceptedSubmissionIdsByProblem } from "@/lib/problemSubmissionCounts";
 import {
@@ -134,6 +136,9 @@ export async function StaffExamPracticePage({
     exam.problems.find((item) => item.problemId === requestedProblemId) ??
     exam.problems[0];
   const selectedProblem = selectedItem?.problem;
+  const nextProblemHref = selectedProblem
+    ? getNextExamProblemHref(user.role, exam, selectedProblem.id)
+    : undefined;
   const selectedLatest = selectedProblem
     ? latestByProblem.get(selectedProblem.id)
     : null;
@@ -191,7 +196,7 @@ export async function StaffExamPracticePage({
       {selectedProblem ? (
         <div
           className={`grid gap-6 ${
-            showProblemList ? "xl:grid-cols-[300px_minmax(0,1fr)]" : ""
+            showProblemList ? "staff-practice-grid" : ""
           }`}
         >
           {showProblemList ? (
@@ -258,7 +263,7 @@ export async function StaffExamPracticePage({
               canForceRegenerate
               problemId={selectedProblem.id}
             >
-            <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_460px]">
+            <ProblemWorkspace accountId={user.id} role={user.role} problemId={selectedProblem.id}>
             <article className="surface min-w-0 p-5 md:p-6">
               <div className="flex flex-wrap items-center gap-3">
                 <PageHeading as="h2" kind="problem">{selectedProblem.title}</PageHeading>
@@ -325,6 +330,8 @@ export async function StaffExamPracticePage({
                     key={`${role}-exam-practice-${exam.id}-problem-${selectedProblem.id}`}
                     defaultCodeTemplate={defaultCodeTemplate}
                     detailHrefBase={`${basePath}/submissions`}
+                    nextProblemHref={nextProblemHref}
+                    objectiveItems={publicObjectiveItems}
                     draftContext={{ userId: user.id, role: user.role, scope: "exam-practice", examId: exam.id }}
                     objectiveCompact
                     problemType={selectedProblemType}
@@ -335,7 +342,7 @@ export async function StaffExamPracticePage({
                 </div>
               </aside>
             ) : (
-              <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:sticky xl:top-6 xl:self-start">
+              <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:self-start">
                 {selectedLatest ? (
                   <section className="surface p-5">
                     <h2 className="text-lg font-black">本题最新一次练习提交</h2>
@@ -372,6 +379,8 @@ export async function StaffExamPracticePage({
                   key={`${role}-exam-practice-${exam.id}-problem-${selectedProblem.id}`}
                   defaultCodeTemplate={defaultCodeTemplate}
                   detailHrefBase={`${basePath}/submissions`}
+                  nextProblemHref={nextProblemHref}
+                  objectiveItems={publicObjectiveItems}
                   draftContext={{ userId: user.id, role: user.role, scope: "exam-practice", examId: exam.id }}
                   problemType={selectedProblemType}
                   problemId={selectedProblem.id}
@@ -380,7 +389,7 @@ export async function StaffExamPracticePage({
                 />
               </aside>
             )}
-            </div>
+            </ProblemWorkspace>
             </ObjectiveAiExplanationProvider>
           </StaffObjectiveAnswerVisibilityProvider>
         </div>

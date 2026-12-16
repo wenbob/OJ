@@ -2,6 +2,7 @@ import { accessibleAttempt } from "@/lib/archiveAudience";
 import { NextRequest, NextResponse } from "next/server";
 import { announcementExamBlocked } from "@/lib/announcements";
 import { requireApiUser } from "@/lib/auth";
+import { staffPageMismatch } from "@/lib/staffAccess";
 import { reasonOptions } from "@/lib/archiveShared";
 import {
   ArchiveError,
@@ -28,6 +29,8 @@ const missing = () => json({ error: "未找到此档案" }, 404);
 async function access(request: NextRequest) {
   const auth = await requireApiUser(request, ["teacher", "admin", "student"]);
   if (auth.response) return { response: auth.response };
+  const mismatch = staffPageMismatch(request, auth.user);
+  if (mismatch) return { response: mismatch };
   const staff = auth.user.role !== "student";
   const q = new URLSearchParams(request.nextUrl.search);
   const studentId = Number(q.get("studentId"));
@@ -64,6 +67,12 @@ export async function GET(request: NextRequest) {
         );
       case "compare":
         return json(await compareCode(studentId, problemId, Number(q.get("left")), Number(q.get("right"))));
+      case "individual": {
+        if (!staff) return missing();
+        q.delete("problems");
+        const { suggested } = await trainingChoices(studentId, q);
+        return json({ suggested });
+      }
       case "choices":
         return staff ? json(await trainingChoices(studentId, q)) : missing();
       case "recipients": {

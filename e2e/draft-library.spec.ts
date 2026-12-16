@@ -71,6 +71,10 @@ async function replaceEditor(page: Page, content: string) {
   await page.keyboard.insertText(content);
 }
 
+function option(page: Page, answer: string, number = 1) {
+  return page.getByRole("radio", { name: `第 ${number} 题选项 ${answer}`, exact: true });
+}
+
 async function storedContent(page: Page, context: ProblemDraftContext, objective = false) {
   const key = getProblemDraftKey(context, objective ? "objective" : "programming", objective ? fixture.objective : fixture.programming);
   return page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? "{}").content as string | undefined, key);
@@ -95,7 +99,10 @@ for (const role of roles) test(`${role}: same-browser account switch isolates pr
     await expect(page.locator(".monaco-editor .view-lines")).toContainText(`ACCOUNT_A_${role}`);
   }
   await page.goto(detail(role, fixture.objective));
-  await replaceEditor(page, "A");
+  await option(page, "A").check();
+  const mark = page.getByRole("button", { name: "稍后检查", exact: true });
+  await mark.click();
+  await expect(mark).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => storedContent(page, first, true)).toBe("A");
   const refreshKey = getObjectiveResultKey(getProblemDraftKey(first, "objective", fixture.objective));
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: refreshKey, value: createObjectiveSubmissionRefreshState({ result: { id: 99999, status: "Wrong Answer", passedCount: 0, totalCount: 1, runtimeMs: 0, caseResults: [{ caseIndex: 1, status: "Wrong Answer", actualOutput: "B" }] }, countedForLearningAssignment: false, learningAssignmentDetached: false }) });
@@ -107,9 +114,14 @@ for (const role of roles) test(`${role}: same-browser account switch isolates pr
   await page.goto(detail(role, fixture.objective));
   await expect.poll(() => storedContent(page, second, true)).toBe("");
   await expect(page.getByTestId("submission-result")).toHaveCount(0);
-  await replaceEditor(page, "B");
+  await expect(option(page, "A")).not.toBeChecked();
+  await expect(mark).toHaveAttribute("aria-pressed", "false");
+  await option(page, "B").check();
   await expect.poll(() => storedContent(page, second, true)).toBe("B");
   await login(page, role);
+  await page.goto(detail(role, fixture.objective));
+  await expect(option(page, "A")).toBeChecked();
+  await expect(mark).toHaveAttribute("aria-pressed", "true");
   await page.goto(detail(role, fixture.programming));
   await expect(page.locator(".monaco-editor .view-lines")).toContainText(`ACCOUNT_A_${role}`);
   expect(await page.evaluate(id => localStorage.getItem(`oj-code-problem-${id}`), fixture.programming)).toBe("// OWNERLESS_LEGACY");
@@ -123,7 +135,7 @@ test("formal exam drafts are isolated from practice, other exams and other accou
   await replaceEditor(page, "// DAILY_ONLY");
   await expect.poll(() => storedContent(page, { userId: users.student[0].id, role: "student", scope: "practice" })).toBe("// DAILY_ONLY");
   await page.goto(detail("student", fixture.objective));
-  await replaceEditor(page, "A");
+  await option(page, "A").check();
   await expect.poll(() => storedContent(page, { userId: users.student[0].id, role: "student", scope: "practice" }, true)).toBe("A");
   for (const [index, examIndex] of [[0, 0], [0, 1], [1, 0], [0, 2], [1, 2]]) {
     await login(page, "student", index);
@@ -135,7 +147,8 @@ test("formal exam drafts are isolated from practice, other exams and other accou
     const objective = examIndex === 2;
     if (objective) await expect.poll(() => storedContent(page, context, true)).toBe("");
     else await expect.poll(() => storedContent(page, context)).toContain("#include");
-    await replaceEditor(page, objective ? "B" : `// EXAM_${examIndex}_ACCOUNT_${index}`);
+    if (objective) await option(page, "B").check();
+    else await replaceEditor(page, `// EXAM_${examIndex}_ACCOUNT_${index}`);
     await expect.poll(() => storedContent(page, context, objective)).toBe(objective ? "B" : `// EXAM_${examIndex}_ACCOUNT_${index}`);
     expect((await page.request.post(`/api/exams/${examId}/submit`, { headers: { origin } })).ok()).toBe(true);
     await page.goto(`/student/exams/${examId}/result`);
@@ -155,8 +168,62 @@ test("staff exam practice has its own draft without creating student exam record
   await expect.poll(() => storedContent(page, context)).toBe("// STAFF_EXAM_ONLY");
   await page.goto(detail("admin", fixture.programming));
   await expect(page.locator(".monaco-editor .view-lines")).toContainText("STAFF_DAILY_ONLY");
+  await page.goto(detail("admin", fixture.objective));
+  await option(page, "A").check();
+  const practiceId = fixture.exams[2];
+  await page.goto(`/admin/exams/${practiceId}/practice`);
+  await expect(option(page, "A")).not.toBeChecked();
+  await option(page, "B").check();
+  await expect.poll(() => storedContent(page, { ...context, examId: practiceId }, true)).toBe("B");
+  await page.goto(detail("admin", fixture.objective));
+  await expect(option(page, "A")).toBeChecked();
   const db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
   try { expect(await db.examRecord.count({ where: { userId: users.admin[0].id } })).toBe(0); } finally { await db.$disconnect(); }
+});
+
+test("bulk answers preserve blank rows across edits, reload and submission", async ({ page }) => {
+  const db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+  try {
+    const items = ["A", "A", "B"].map((answer, i) => ({
+      kind: "choice", stem: `第 ${i + 1} 个条件 $n>1$`, score: 1, answer,
+      options: [{ label: "A", text: "正确" }, { label: "B", text: "`" + "abc".repeat(120) + "`" }],
+    }));
+    const problem = await db.problem.create({ data: {
+      title: "批量答案位置校验", category: "答题卡回归", description: "三题", difficulty: "基础",
+      problemType: "objective", objectiveItems: JSON.stringify(items), inputDescription: "", outputDescription: "",
+      sampleInput: "", sampleOutput: "",
+    } });
+    await login(page, "student", 1);
+    await page.goto(detail("student", problem.id));
+    const batch = page.getByRole("button", { name: "批量输入", exact: true });
+    const field = page.getByLabel("批量答案");
+    const submit = page.getByRole("button", { name: "提交答案", exact: true });
+    await batch.click();
+    await field.fill("1.a\n\n2.b");
+    await expect(page.getByText(/第 3 行的题号/).first()).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await field.fill("1.a\n\n3.b");
+    await page.reload();
+    await expect(option(page, "A")).toBeChecked();
+    await page.getByRole("button", { name: "第 3 题，已答" }).click();
+    await expect(option(page, "B", 3)).toBeChecked();
+    await option(page, "A", 3).check();
+    await option(page, "B", 3).check();
+    await batch.click();
+    await expect(field).toHaveValue("1.a\n\nB");
+    await submit.click();
+    const proceed = page.getByRole("button", { name: "仍然提交", exact: true });
+    await expect(proceed).toBeVisible();
+    expect(await db.submission.count({ where: { problemId: problem.id } })).toBe(0);
+    await proceed.click();
+    await expect(page.getByTestId("submission-result")).toBeVisible();
+    const record = await db.submission.findFirstOrThrow({
+      where: { problemId: problem.id, userId: users.student[1].id },
+      select: { code: true, caseResults: { orderBy: { caseIndex: "asc" }, select: { status: true } } },
+    });
+    expect(record.code).toBe("1.a\n\nB");
+    expect(record.caseResults.map(row => row.status)).toEqual(["Accepted", "Wrong Answer", "Accepted"]);
+  } finally { await db.$disconnect(); }
 });
 
 test("storage failures preserve editing and successful objective submissions", async ({ page }) => {
@@ -174,7 +241,7 @@ test("storage failures preserve editing and successful objective submissions", a
   });
   await page.goto(detail("student", fixture.objective));
   await expect(page.getByTestId("draft-status")).toContainText("本机草稿保存不可用");
-  await replaceEditor(page, "B");
+  await option(page, "B").check();
   await page.getByRole("button", { name: "提交答案", exact: true }).click();
   await expect(page.getByTestId("submission-result")).toBeVisible();
   await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
@@ -196,7 +263,82 @@ test("own historical draft loads safely and a delayed response cannot overwrite 
   await page.goto(detail("student", fixture.objective));
   release();
   await expect(page.getByTestId("draft-status")).toHaveText("已保存到本机");
-  await expect(page.locator(".monaco-editor .view-lines")).not.toContainText("OWN_HISTORY");
+  await page.getByRole("button", { name: "批量输入", exact: true }).click();
+  await expect(page.getByLabel("批量答案")).toHaveValue("");
+});
+
+test("loading a different historical submission requires consent and allows restoring the latest draft", async ({ page }) => {
+  test.setTimeout(90_000);
+  await login(page, "student");
+  const context: ProblemDraftContext = { userId: users.student[0].id, role: "student", scope: "practice" };
+  const url = detail("student", fixture.programming);
+  const historyUrl = `${url}?fromSubmission=${fixture.historical}`;
+  await page.goto(url);
+  await replaceEditor(page, "// LOCAL_NOT_SUBMITTED");
+  await page.goto(historyUrl);
+  const offer = page.getByRole("group", { name: "历史提交与本机草稿" });
+  await expect(offer).toContainText("已保留草稿");
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("LOCAL_NOT_SUBMITTED");
+  expect(await storedContent(page, context)).toBe("// LOCAL_NOT_SUBMITTED");
+  await offer.getByText("预览历史提交").click();
+  const comparison = offer.getByLabel("逐行对照");
+  await expect(comparison).toContainText("// LOCAL_NOT_SUBMITTED");
+  await expect(comparison).toContainText("// OWN_HISTORY");
+  await replaceEditor(page, "// EDIT_BEFORE_SWITCH");
+  await offer.getByRole("button", { name: "载入历史提交", exact: true }).click();
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("OWN_HISTORY");
+  expect(await storedContent(page, context)).toBe("// OWN_HISTORY");
+  await offer.getByRole("button", { name: "撤销载入，恢复草稿" }).click();
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("EDIT_BEFORE_SWITCH");
+  expect(await storedContent(page, context)).toBe("// EDIT_BEFORE_SWITCH");
+  await page.reload();
+  await offer.getByRole("button", { name: "继续当前草稿" }).click();
+  await expect(offer).toHaveCount(0);
+  expect(await storedContent(page, context)).toBe("// EDIT_BEFORE_SWITCH");
+});
+
+test("switching to history does not overwrite changes made by another tab", async ({ page }) => {
+  await login(page, "student");
+  const context: ProblemDraftContext = { userId: users.student[0].id, role: "student", scope: "practice" };
+  const url = detail("student", fixture.programming);
+  await page.goto(url);
+  await replaceEditor(page, "// FIRST_TAB");
+  await page.goto(url + "?fromSubmission=" + fixture.historical);
+  const offer = page.getByRole("group", { name: "历史提交与本机草稿" });
+  await expect(offer).toContainText("已保留草稿");
+  const other = await page.context().newPage();
+  await other.goto(url);
+  await replaceEditor(other, "// SECOND_TAB");
+  await expect.poll(() => storedContent(page, context)).toBe("// SECOND_TAB");
+  await other.close();
+  await offer.getByRole("button", { name: "载入历史提交", exact: true }).click();
+  await expect(page.getByText(/其他页面已更新本机草稿/)).toBeVisible();
+  expect(await storedContent(page, context)).toBe("// SECOND_TAB");
+});
+
+test("typing before history arrives and a failed lookup both preserve the current draft", async ({ page }) => {
+  test.setTimeout(90_000);
+  await login(page, "student");
+  const context: ProblemDraftContext = { userId: users.student[0].id, role: "student", scope: "practice" };
+  const historyUrl = `${detail("student", fixture.programming)}?fromSubmission=${fixture.historical}`;
+  const api = `**/api/submissions/${fixture.historical}`;
+  let release = () => {};
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route(api, async route => { await delayed; await route.continue(); }, { times: 1 });
+  await page.goto(historyUrl);
+  try {
+    await expect(page.getByText("正在读取历史提交，可继续作答。")).toBeVisible();
+    await replaceEditor(page, "// NEW_WHILE_LOADING");
+  } finally {
+    release();
+  }
+  await expect(page.getByText(/已保留草稿/)).toBeVisible();
+  expect(await storedContent(page, context)).toBe("// NEW_WHILE_LOADING");
+  await page.route(api, route => route.fulfill({ status: 503, json: { error: "unavailable" } }), { times: 1 });
+  await page.reload();
+  await expect(page.getByText(/历史提交加载失败/)).toBeVisible();
+  expect(await storedContent(page, context)).toBe("// NEW_WHILE_LOADING");
+  await expect(page.locator(".monaco-editor .view-lines")).toContainText("NEW_WHILE_LOADING");
 });
 
 test("combined filters cover the full library and preserve paging and return context", async ({ page }) => {

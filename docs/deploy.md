@@ -617,6 +617,10 @@ tar -tzf oj-release.tgz | grep 'libquery_engine'
 # 当前生产环境应看到 libquery_engine-debian-openssl-3.0.x.so.node
 ```
 
+使用 `npm run build` 会先执行 `scripts/prepare-monaco.mjs`，从锁定依赖复制本站编辑器和许可文件。直接执行 Next CLI 的环境应先在构建目录运行 `node scripts/prepare-monaco.mjs`。这些生成文件未提交到 Git，构建后需将完整的 `public` 目录纳入发布包。
+
+从 `v2026.12.14` 升级到 `v2026.12.16` 会新增客观考试暂存表 `ObjectiveExamAnswer`。先用备份在隔离目录演练 `0029_objective_exam_answers`，核对历史表、迁移状态与外键。切换时更新根目录和 standalone 两份 Prisma Client。若需回退，除检查有效考试和评测外，还要确认暂存表没有未结算作答。旧代码不识别这些作答，有暂存时先用兼容版本完成结算。回退保留最新业务数据和新增表。
+
 发布包应包含源码、`public`、`prisma`、`scripts`、package 文件、`.next/standalone` 和 `.next/static`；必须排除 `.env`、`*.db`、SQLite 派生文件、`.next/cache`、仓库压缩包和 Windows 本机的根 `node_modules`。standalone 目录内的最小运行依赖是 Next.js 产物的一部分，可以保留。若 `package-lock.json` 已改变，必须另外包含同一次本地 Linux 构建生成的根 `node_modules`，不能复用旧服务器依赖。
 
 Linux 临时打包目录若由 `mktemp -d` 创建，默认通常是 `0700`。直接从该目录打包会把归档根权限带到 `/www/oj`，导致 Nginx 用户无法穿透目录，页面 HTML 正常但 `/_next/static/` CSS/JS 返回 403。打包前和服务器解包后都要显式校验目录权限；应用根保持 `0755`，生产 `.env` 单独保持 `0600`：
@@ -648,6 +652,9 @@ mkdir -p .next/standalone/.next
 rm -rf .next/standalone/.next/static .next/standalone/public
 cp -a .next/static .next/standalone/.next/static
 cp -a public .next/standalone/public
+monaco_version=$(node -p "require('monaco-editor/package.json').version")
+test -s ".next/standalone/public/vendor/monaco/$monaco_version/vs/loader.js"
+test -s ".next/standalone/public/vendor/monaco/$monaco_version/vs/editor/editor.main.js"
 ```
 
 缺少 `.next/standalone/.next/static` 时，登录页会返回 HTML，但 CSS/JS 请求 404，表现为页面无样式且登录无反应。
