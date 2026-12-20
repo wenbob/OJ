@@ -1,0 +1,177 @@
+/* The assistant and statement share the left pane. The editor never moves. */
+.ws-short-label, .ws-assistant { display: none; }
+.ws[data-assist] { --desk-blue: #355e7c; --desk-muted: #637480; }
+[data-app-shell-root]:has(.ws[data-assist]) .shell-header-top {
+  padding-block: 8px; max-width: 112rem;
+}
+[data-app-shell-root]:has(.ws[data-assist]) .shell-nav-strip { max-width: 112rem; }
+[data-app-shell-root]:has(.ws[data-assist]) .shell-nav-items {
+  padding-bottom: 7px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none;
+}
+[data-app-shell-root]:has(.ws[data-assist]) main.app-stage { padding-block: 6px 12px; }
+/* Keep both global navigation and account access without a third header row. */
+@media (max-width: 639px) {
+  [data-app-shell-root]:has(.ws[data-assist]) .shell-header-top { flex-wrap: nowrap; gap: 12px; }
+  [data-app-shell-root]:has(.ws[data-assist]) .shell-header-top > a { flex: none; }
+  [data-app-shell-root]:has(.ws[data-assist]) .shell-header-top > a > span:last-child { display: none; }
+  [data-app-shell-root]:has(.ws[data-assist]) .shell-account { flex: 1; }
+  [data-app-shell-root]:has(.ws[data-assist]) .identity-chip { gap: 6px; padding: 5px 8px; }
+  [data-app-shell-root]:has(.ws[data-assist]) .rank-emblem-sm { width: 32px; height: 32px; }
+  [data-app-shell-root]:has(.ws[data-assist]) .shell-account > .btn { padding-inline: 10px; }
+}
+.ws[data-assist] .ws-toolbar { gap: 20px; }
+.ws-back {
+  display: inline-flex; align-items: center; gap: 7px; color: var(--desk-blue);
+  font-size: 14px; font-weight: 600; min-height: 40px;
+}
+.ws-back:hover { text-decoration: underline; text-underline-offset: 4px; }
+.ws[data-assist] .ws-panels {
+  display: flex; margin-right: auto; gap: 6px;
+  border-left: 1px solid var(--ws-line); padding-left: 20px;
+}
+.ws[data-assist] .ws-panels button { display: none; justify-content: center; font-size: 15px; }
+.ws[data-assist] .ws-panels :is([data-view=statement], [data-view=assistant]) { display: flex; }
+.ws[data-assist] .ws-panels [aria-pressed=true] { background: #dfeaf1; color: #244d6c; }
+.ws[data-assist] .ws-grid {
+  grid-template-columns: minmax(0, var(--ws-left)) 22px minmax(0, var(--ws-right));
+}
+.ws[data-panel=assistant] .ws-grid > article { display: none; }
+.ws[data-panel=assistant] .ws-assistant {
+  display: block; grid-area: 1 / 1 / 4 / 2; overflow: hidden; min-width: 0; min-height: 0;
+  background: #fffefa; container: assistant / size; overflow-anchor: none;
+}
+.ws[data-assist] .ws-grid > aside {
+  align-content: stretch; grid-template-rows: minmax(min-content, 1fr);
+  scrollbar-gutter: auto;
+}
+.ws[data-assist] .ws-form { display: flex; flex-direction: column; gap: 12px; }
+.ws[data-assist] .ws-form > * { flex: none; margin-block: 0; }
+.ws[data-assist] .ws-form > .ws-editor-wrap { flex: 1 1 auto; min-height: 265px; }
+.ws[data-assist] .ws-editor-wrap > div:first-child {
+  display: flex; flex-direction: column; height: 100%; border-radius: 9px;
+}
+.ws[data-assist] .ws-editor-wrap > div > :is(section, textarea, div:last-child) {
+  flex: 1 1 0; min-height: 0;
+}
+.ws[data-assist] .ws-editor-wrap > div > div:first-child { flex: none; }
+.ws[data-assist] .ws-trial > section { background: none; padding: 0; border: 0; }
+.ws[data-assist] .ws-trial > section > div:first-child > div:first-child { display: none; }
+.ws[data-assist] .ws-trial [role=tablist] { width: 100%; }
+.ws[data-assist] .ws-trial [role=tab] { padding: 8px 4px; }
+.ws[data-assist] .ws-trial [role=tab][aria-selected=true] { background: #e4eef3; color: #254766; }
+.ws[data-assist] .ws-actions { gap: 12px; margin-top: 10px; padding: 10px; }
+.ws[data-assist] .ws-actions > .btn { min-height: 44px; }
+
+/* Give short and long replies the same reading width. Only the transcript scrolls. */
+.ai-desk {
+  height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  --inset: clamp(18px, 5cqi, 36px); color: #233848;
+}
+.ai-desk header, .ai-desk-topic, .ai-desk button, .ai-desk-input, .ai-desk-meta {
+  display: flex; align-items: center;
+}
+.ai-desk header {
+  margin-inline: var(--inset); border-bottom: 1px solid #e5e9e8; padding-block: 12px;
+  justify-content: space-between; gap: 14px; min-height: 64px;
+}
+.ai-desk-topic { min-width: 0; gap: 10px; color: #354f63; font-size: 16px; }
+.ai-desk-topic strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-desk svg { flex: none; }
+.ai-desk button { justify-content: center; cursor: pointer; }
+.ai-desk button:disabled { cursor: default; opacity: .6; }
+.ai-desk header button {
+  flex: none; font-size: 13px; font-weight: 500; gap: 6px; color: var(--desk-muted); min-height: 36px;
+}
+.ai-desk header button:enabled:hover { color: var(--desk-blue); text-decoration: underline; }
+.ai-desk button:focus-visible, .ai-desk-log:focus-visible { outline: 2px solid var(--desk-blue); outline-offset: 2px; }
+.ai-desk-log {
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0;
+  padding: 20px var(--inset); scroll-padding: 14px; overflow-wrap: anywhere; overflow-anchor: none;
+}
+.ai-desk-welcome {
+  min-height: 100%; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; text-align: center; gap: 10px;
+}
+.ai-desk-welcome span {
+  display: grid; place-items: center; width: 68px; height: 68px; margin-bottom: 9px;
+  background: #f9efdf; color: #a65f24; border-radius: 50%;
+}
+.ai-desk-welcome p { font-size: clamp(21px, 3.6cqi, 28px); font-weight: 700; line-height: 1.45; }
+.ai-desk-welcome small, .ai-desk-turn small { color: var(--desk-muted); font-size: 15px; line-height: 1.65; }
+.ai-desk-turn { font-size: 16px; line-height: 1.85; }
+.ai-desk-turn + .ai-desk-turn { margin-top: 20px; }
+.ai-desk-turn p { white-space: pre-wrap; }
+.ai-desk-turn[data-speaker=user] {
+  width: fit-content; max-width: 88%; margin-left: auto; border-radius: 16px 16px 4px 16px;
+  padding: 10px 18px; background: #e7f0f5; color: #25475f;
+}
+.ai-desk-turn[data-speaker=assistant] {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 14px;
+  padding-right: 5%; color: #202f38;
+}
+.ai-desk-author {
+  grid-row: 1 / 3; display: grid; place-items: center; border-radius: 11px;
+  width: 32px; height: 32px; background: #355f78; color: white; font-size: 13px; font-weight: bold;
+}
+.ai-desk-turn small { font-size: 13px; padding-top: 6px; }
+.ai-desk-controls { position: relative; padding: 16px var(--inset) 28px; }
+.ai-desk-controls [role=alert] { max-height: 5em; overflow: auto; margin-bottom: 10px; }
+.ai-desk-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ai-desk-actions button {
+  gap: 9px; min-height: 50px; border-radius: 12px; background: #fff;
+  border: 1px solid #cad9e1; font-size: 15px; font-weight: 650; color: var(--desk-blue);
+}
+.ai-desk-actions svg { width: 18px; height: 18px; stroke-width: 1.8; }
+.ai-desk-actions button:enabled:hover { border-color: #7a9cb1; background: #eef5f8; }
+.ai-desk-input {
+  margin-top: 16px; padding: 13px 14px 13px 17px; border-radius: 16px; gap: 12px;
+  border: 1px solid #cdd9df; background: #fff;
+  box-shadow: 0 3px 12px #304a5c08; align-items: end;
+}
+.ai-desk-input:focus-within { border-color: #5881a0; box-shadow: 0 0 0 3px #37698812; }
+.ai-desk-input textarea {
+  width: 100%; min-width: 0; resize: none; font-size: 16px; line-height: 1.65;
+  background: transparent; border: none; outline: none; padding: 0;
+}
+.ai-desk-input button {
+  flex: none; height: 40px; width: 40px; border-radius: 12px; background: var(--desk-blue); color: white;
+}
+.ai-desk-input button:disabled { background: #e0e8ec; color: #586e7b; opacity: 1; }
+.ai-desk-meta {
+  position: absolute; left: var(--inset); right: var(--inset); bottom: 4px;
+  justify-content: space-between; font-size: 12px; color: var(--desk-muted);
+}
+@container workspace (max-width: 839px) {
+  .ws[data-assist] .ws-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) auto; }
+  .ws[data-panel=assistant] .ws-assistant { grid-area: 1 / 1; }
+  .ws[data-assist] .ws-toolbar { gap: 0; justify-content: space-between; }
+  .ws[data-assist] .ws-panels { border: none; padding-left: 0; margin: auto; gap: 2px; }
+  .ws[data-assist] .ws-panels button { display: flex; }
+  .ws[data-assist] .ws-panels svg, .ws[data-assist] .ws-full-label { display: none; }
+  .ws[data-assist] .ws-short-label { display: inline; }
+  .ws[data-assist] .ws-back { min-width: 32px; }
+}
+@container workspace (max-width: 590px) {
+  .ws[data-assist] .ws-back span, .ws[data-assist] .ws-focus span { display: none; }
+  .ws[data-assist] .ws-toolbar button { padding: 0 8px; font-size: 14px; }
+  .ws[data-assist] .ws-toolbar .ws-focus { padding: 0; width: 32px; justify-content: center; }
+}
+@container assistant (max-width: 551px) {
+  .ai-desk-actions { gap: 8px; }
+  .ai-desk-actions button { flex-direction: column; gap: 6px; font-size: 14px; min-height: 70px; }
+  .ai-desk { --inset: clamp(12px, 4cqi, 20px); }
+  .ai-desk-turn[data-speaker=assistant] { padding-right: 0; column-gap: 10px; }
+}
+@container assistant (max-width: 344px) {
+  .ai-desk-actions { gap: 5px; grid-template-columns: 1fr 1fr 1.24fr; }
+  .ai-desk-actions button { font-size: 13px; }
+}
+@container assistant (max-height: 490px) {
+  .ai-desk header { padding-block: 5px; min-height: 46px; }
+  .ai-desk-welcome span { display: none; }
+  .ai-desk-controls { padding-top: 8px; }
+  .ai-desk-input { margin-top: 10px; padding-block: 8px; }
+  .ai-desk-log { padding-block: 12px; }
+}
+

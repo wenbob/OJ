@@ -13,6 +13,7 @@ export type AiAssistStreamEvent =
       data: {
         cached: boolean;
         cooldownSeconds: number;
+        remainingCooldownSeconds?: number;
         conversationId: string;
         requestId: string;
       };
@@ -21,6 +22,7 @@ export type AiAssistStreamEvent =
       event: "error";
       data: {
         cooldownSeconds: number;
+        remainingCooldownSeconds?: number;
         error: string;
         conversationId: string;
         requestId: string;

@@ -60,6 +60,19 @@ describe("AI provider rate limit", () => {
     ).toBe(true);
   });
 
+  it("reports only the remaining seconds since the first actual provider attempt", () => {
+    const slot = reserveAiAssistRequest({ userId: 2, now: 0, cooldownSeconds: 7 });
+    if (!slot.allowed) throw new Error("expected a free slot");
+    expect(slot.remainingCooldownSeconds(9_500)).toBe(0);
+    slot.markProviderRequest(10_000);
+    slot.markProviderRequest(12_100);
+    expect(slot.remainingCooldownSeconds(12_100)).toBe(5);
+    expect(slot.remainingCooldownSeconds(16_999)).toBe(1);
+    expect(slot.remainingCooldownSeconds(17_000)).toBe(0);
+    slot.release();
+    expect(slot.remainingCooldownSeconds(18_000)).toBe(0);
+  });
+
   it("does not let one account bypass programming cooldown by changing tasks", () => {
     const first = reserveAiAssistRequest({
       cooldownSeconds: 20,

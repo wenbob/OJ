@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookOpen,
   ArrowUp,
   BrainCircuit,
   CircleHelp,
@@ -9,6 +10,7 @@ import {
   ScanSearch,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { AiAssistMode } from "@/lib/aiAssist";
 import {
   appendAiChatExchange,
   AI_CHAT_QUICK_PROMPTS,
@@ -20,13 +22,21 @@ import {
   type AiChatMessage,
 } from "@/lib/aiChat";
 import { readAiAssistEventStream } from "@/lib/aiAssistStream";
+import { cooldownRemaining, useAiCooldown } from "./useAiCooldown";
 
-type AiChatMode = "overview" | "next_step" | "code_review" | "question";
+type FollowUp = {
+  mode: AiAssistMode;
+  text: string;
+  conversationId: string;
+  requestId: string;
+  version: number;
+};
 
 const AI_CHAT_MAX_QUESTION_CHARS = 300;
 
 export function ProblemAiAssist({
   code,
+  title,
   endpoint = "/api/ai/problem-assist",
   examId,
   initialCooldownSeconds,
@@ -34,13 +44,22 @@ export function ProblemAiAssist({
   studentId,
 }: {
   code: string;
+  title?: string;
   endpoint?: string;
   examId?: number;
   initialCooldownSeconds?: number;
   problemId: number;
   studentId?: number;
 }) {
+  const practice = title !== undefined;
   const storageKey = createAiChatStorageKey({ examId, problemId, studentId });
+  const { startCooldown, remainingSeconds } = useAiCooldown(practice ? studentId : undefined);
+  // Keep version stamps in memory only. Never put draft text or a code hash into chat storage.
+  const [draft, setDraft] = useState({ code, version: 0 });
+  if (draft.code !== code) setDraft({ code, version: draft.version + 1 });
+  const [latest, setLatest] = useState<FollowUp | null>(null);
+  const [retry, setRetry] = useState<FollowUp | null>(null);
+  const chatLog = useRef<HTMLDivElement>(null);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [conversationId, setConversationId] = useState("");
   const [loadedStorageKey, setLoadedStorageKey] = useState<string | null>(null);
@@ -50,18 +69,14 @@ export function ProblemAiAssist({
   const [pendingPrompt, setPendingPrompt] = useState("");
   const [streamingAdvice, setStreamingAdvice] = useState("");
   const [streamStatus, setStreamStatus] = useState("");
-  const [cooldownUntil, setCooldownUntil] = useState(0);
   const [configuredCooldownSeconds, setConfiguredCooldownSeconds] = useState(
     initialCooldownSeconds ?? 0,
   );
-  const [now, setNow] = useState(() => Date.now());
   const messageEndRef = useRef<HTMLDivElement>(null);
 
-  const remainingSeconds = Math.max(
-    0,
-    Math.ceil((cooldownUntil - now) / 1000),
-  );
-  const disabled = pending || remainingSeconds > 0;
+  const disabled = pending || remainingSeconds > 0 || loadedStorageKey !== storageKey;
+  const changed = latest && latest.mode !== "overview" && latest.version !== draft.version;
+  const hasChat = messages.length > 0 || pending;
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -72,9 +87,9 @@ export function ProblemAiAssist({
         return;
       }
 
-      const stored = readStoredAiChatState(
-        window.localStorage.getItem(storageKey),
-      );
+      let raw = null;
+      try { raw = window.localStorage.getItem(storageKey); } catch { /* Memory-only chat. */ }
+      const stored = readStoredAiChatState(raw);
       setMessages(stored.messages);
       setConversationId(stored.conversationId);
       setLoadedStorageKey(storageKey);
@@ -87,21 +102,28 @@ export function ProblemAiAssist({
 
   useEffect(() => {
     if (!storageKey || loadedStorageKey !== storageKey || !conversationId) return;
-    window.localStorage.setItem(
-      storageKey,
-      serializeAiChatState({ conversationId, messages }),
-    );
+    try {
+      window.localStorage.setItem(storageKey, serializeAiChatState({ conversationId, messages }));
+    } catch { /* Storage denied or full. Keep the current conversation in memory. */ }
   }, [conversationId, loadedStorageKey, messages, storageKey]);
 
   useEffect(() => {
-    if (cooldownUntil <= Date.now()) return;
-
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [cooldownUntil]);
+    const log = chatLog.current;
+    if (!log) return;
+    // A reply may finish while the student is looking at the problem.
+    const observer = new ResizeObserver(() => {
+      if (log.clientHeight) log.scrollTop = log.scrollHeight;
+    });
+    observer.observe(log);
+    return () => observer.disconnect();
+  }, [practice]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      if (chatLog.current) {
+        chatLog.current.scrollTop = chatLog.current.scrollHeight;
+        return;
+      }
       messageEndRef.current?.scrollIntoView({
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
           ? "auto"
@@ -112,16 +134,9 @@ export function ProblemAiAssist({
     return () => window.cancelAnimationFrame(frame);
   }, [messages, pending, streamingAdvice, streamStatus]);
 
-  function startCooldown(durationSeconds: number) {
-    if (!Number.isInteger(durationSeconds) || durationSeconds <= 0) return;
-    const startedAt = Date.now();
-    setNow(startedAt);
-    setCooldownUntil(startedAt + durationSeconds * 1_000);
-  }
-
-  async function ask(mode: AiChatMode) {
-    const userText =
-      mode === "question" ? question.trim() : AI_CHAT_QUICK_PROMPTS[mode];
+  async function ask(mode: AiAssistMode) {
+    if (disabled) return;
+    const userText = mode === "question" ? question.trim() : AI_CHAT_QUICK_PROMPTS[mode];
     if (!userText) {
       setError("请先写下你对这道题的疑问。");
       return;
@@ -132,7 +147,15 @@ export function ProblemAiAssist({
     setPendingPrompt(userText);
     setStreamingAdvice("");
     setStreamStatus("AI 已收到问题，正在准备思考……");
-    const requestId = createAiChatClientId();
+    // Repeating the same action after a lost stream reuses the original request.
+    const attempt: FollowUp = retry && retry.mode === mode && retry.version === draft.version &&
+      retry.text === userText ? retry : {
+        mode, text: userText, version: draft.version,
+        requestId: createAiChatClientId(),
+        conversationId: conversationId || createAiChatClientId(),
+      };
+    const { requestId } = attempt;
+    setRetry(null);
 
     try {
       const response = await fetch(endpoint, {
@@ -142,10 +165,13 @@ export function ProblemAiAssist({
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          code,
-          conversationId: conversationId || createAiChatClientId(),
+          code: mode === "overview" ? undefined : code,
+          conversationId: attempt.conversationId,
           examId,
-          history: toAiChatHistory(messages),
+          // A second reading can explain a different aspect without sharing chat or code.
+          reread: (practice && mode === "overview" && latest?.mode === "overview") || undefined,
+          history: mode === "overview" || (practice && mode !== "question" &&
+            (!latest || latest.version !== draft.version)) ? [] : toAiChatHistory(messages),
           mode,
           problemId,
           question: mode === "question" ? userText : undefined,
@@ -159,20 +185,13 @@ export function ProblemAiAssist({
         if (typeof data?.conversationId === "string" && data.conversationId) {
           setConversationId(data.conversationId);
         }
-        const retryAfterSeconds = Number(data?.retryAfterSeconds);
-        const responseCooldownSeconds = Number(data?.cooldownSeconds);
-        if (
-          Number.isInteger(responseCooldownSeconds) &&
-          responseCooldownSeconds > 0
-        ) {
-          setConfiguredCooldownSeconds(responseCooldownSeconds);
-          startCooldown(responseCooldownSeconds);
-        } else if (
-          Number.isInteger(retryAfterSeconds) &&
-          retryAfterSeconds > 0
-        ) {
-          startCooldown(retryAfterSeconds);
+        const wait = cooldownRemaining(data ?? {});
+        if (wait) startCooldown(wait);
+        else if (response.status === 429 && data?.retryAfterSeconds > 0) {
+          // A busy service should pause this panel, not start an account-wide cooldown.
+          startCooldown(cooldownRemaining({ retryAfterSeconds: data.retryAfterSeconds }), false);
         }
+        if (practice && response.status === 409 && data?.requestId === requestId) setRetry(attempt);
         const fallbackMessage =
           response.status === 504
             ? "AI 思考时间较长，请稍后再试。"
@@ -190,9 +209,11 @@ export function ProblemAiAssist({
       let advice = "";
       let cached = false;
       let responseCooldownSeconds = 0;
+      let remaining: number | undefined;
       let streamCompleted = false;
       let streamError: {
         cooldownSeconds: number;
+        remainingCooldownSeconds?: number;
         error: string;
         status: number;
       } | null = null;
@@ -208,11 +229,13 @@ export function ProblemAiAssist({
           } else if (event.event === "done") {
             cached = event.data.cached;
             responseCooldownSeconds = event.data.cooldownSeconds;
+            remaining = event.data.remainingCooldownSeconds;
             streamCompleted = true;
             setConversationId(event.data.conversationId);
           } else if (event.event === "error") {
             streamError = {
               cooldownSeconds: event.data.cooldownSeconds,
+              remainingCooldownSeconds: event.data.remainingCooldownSeconds,
               error: event.data.error,
               status: event.data.status,
             };
@@ -220,9 +243,10 @@ export function ProblemAiAssist({
           }
         });
         if (!streamCompleted && !streamError) {
+          if (practice) setRetry(attempt);
           streamError = {
             cooldownSeconds: 0,
-            error: "AI 回复连接中断，请稍后再试。",
+            error: "连接中断，请再点一次刚才的按钮。",
             status: 502,
           };
         }
@@ -231,6 +255,7 @@ export function ProblemAiAssist({
         advice = typeof data?.advice === "string" ? data.advice : "";
         cached = Boolean(data?.cached);
         responseCooldownSeconds = Number(data?.cooldownSeconds) || 0;
+        remaining = data?.remainingCooldownSeconds;
         if (typeof data?.conversationId === "string" && data.conversationId) {
           setConversationId(data.conversationId);
         }
@@ -238,10 +263,7 @@ export function ProblemAiAssist({
 
       if (streamError) {
         const failure = streamError as NonNullable<typeof streamError>;
-        if (failure.cooldownSeconds > 0) {
-          setConfiguredCooldownSeconds(failure.cooldownSeconds);
-          startCooldown(failure.cooldownSeconds);
-        }
+        startCooldown(cooldownRemaining(failure));
         setError(failure.error || "AI 请求失败，请稍后再试。");
         return;
       }
@@ -253,6 +275,7 @@ export function ProblemAiAssist({
       }
 
       const createdAt = Date.now();
+      setLatest(attempt);
       setMessages((current) =>
         appendAiChatExchange(
           current,
@@ -263,20 +286,23 @@ export function ProblemAiAssist({
             createdAt,
           },
           {
-            id: `assistant-${createdAt}-${Math.random()}`,
+            id: requestId,
             role: "assistant",
             content: advice,
             createdAt: createdAt + 1,
           },
         ),
       );
-      if (mode === "question") setQuestion("");
+      if (mode === "question") {
+        setQuestion(current => current.trim() === userText ? "" : current);
+      }
       if (!cached && responseCooldownSeconds > 0) {
         setConfiguredCooldownSeconds(responseCooldownSeconds);
-        startCooldown(responseCooldownSeconds);
+        startCooldown(cooldownRemaining({ cooldownSeconds: responseCooldownSeconds, remainingCooldownSeconds: remaining }));
       }
     } catch {
-      setError("AI 请求失败，请稍后再试。");
+      if (practice) setRetry(attempt);
+      setError(practice ? "网络连接中断，再点一次刚才的按钮可恢复回复。" : "网络异常，请稍后再试。");
     } finally {
       setPending(false);
       setPendingPrompt("");
@@ -297,7 +323,81 @@ export function ProblemAiAssist({
     setMessages([]);
     setConversationId(createAiChatClientId());
     setError("");
-    if (storageKey) window.localStorage.removeItem(storageKey);
+    setRetry(null);
+    setLatest(null);
+    if (storageKey) {
+      try { window.localStorage.removeItem(storageKey); } catch { /* Memory-only chat. */ }
+    }
+  }
+
+  if (practice) {
+    return (
+      <section className="ai-desk" aria-label="AI 学习助手">
+        <header>
+          <h2 className="sr-only">AI 学习助手</h2>
+          <span className="ai-desk-topic" title={title}><BookOpen size={17} /><strong>{title}</strong></span>
+          {messages.length > 0 && (
+            <button type="button" disabled={pending} onClick={clearChat}>
+              <Eraser size={15} />清空对话
+            </button>
+          )}
+        </header>
+        <div ref={chatLog} role="log" aria-label="本题对话" aria-live="polite" className="ai-desk-log"
+          tabIndex={hasChat ? 0 : -1}>
+          {!hasChat && (
+            <div className="ai-desk-welcome">
+              <span><Lightbulb size={34} strokeWidth={1.6} /></span>
+              <p>这道题，哪里卡住了？</p>
+              <small>选一个方向，或者用自己的话问我。</small>
+            </div>
+          )}
+          {messages.map((message, index) => (
+            <div className="ai-desk-turn" key={message.id} data-speaker={message.role}>
+              {message.role === "assistant" && <span className="ai-desk-author">AI</span>}
+              <p>{message.content}</p>
+              {index === messages.length - 1 && changed && (
+                <small>代码已修改，这条回复针对修改前的版本。</small>
+              )}
+            </div>
+          ))}
+          {pending && (
+            <>
+              <div className="ai-desk-turn" data-speaker="user"><p>{pendingPrompt}</p></div>
+              <div className="ai-desk-turn" data-speaker="assistant">
+                <span className="ai-desk-author">AI</span>
+                {streamingAdvice ? <p>{streamingAdvice}</p> : <small>{streamStatus || "正在阅读题目…"}</small>}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="ai-desk-controls">
+          {error && <p role="alert">{error}</p>}
+          <div className="ai-desk-actions" role="group" aria-label="AI 辅助功能">
+            <button type="button" disabled={disabled} onClick={() => ask("overview")}><BookOpen />理解题目</button>
+            <button type="button" disabled={disabled} onClick={() => ask("next_step")}><Lightbulb />下一步提示</button>
+            <button type="button" disabled={disabled} onClick={() => ask("code_review")}><ScanSearch />检查当前代码</button>
+          </div>
+          <div className="ai-desk-input">
+            <textarea aria-label="向 AI 询问当前题目" rows={2} disabled={pending}
+              placeholder="写下你的疑问…" maxLength={AI_CHAT_MAX_QUESTION_CHARS}
+              value={question} onChange={event => setQuestion(event.target.value)}
+              onKeyDown={event => {
+                if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void ask("question");
+                }
+              }}
+            />
+            <button type="button" onClick={() => ask("question")} disabled={disabled || !question.trim()}
+              aria-label="发送当前题目的问题"><ArrowUp size={21} /></button>
+          </div>
+          <div className="ai-desk-meta" aria-live="polite">
+            <span>{remainingSeconds > 0 ? remainingSeconds + " 秒后可继续提问" : ""}</span>
+            <span>{question.length > 0 && question.length + " / " + AI_CHAT_MAX_QUESTION_CHARS}</span>
+          </div>
+        </div>
+      </section>
+    );
   }
 
   return (

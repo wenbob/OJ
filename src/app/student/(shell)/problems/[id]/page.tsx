@@ -130,6 +130,7 @@ export default async function StudentProblemDetailPage({
     problemType === "objective"
       ? getPublicObjectiveItems(parseObjectiveItems(problem.objectiveItems))
       : [];
+  const practiceAI = problemType === "programming" && boolSetting(aiPracticeEnabled) && Boolean(studentProfile?.aiAccessEnabled);
   const objectiveAiEnabled =
     problemType === "objective" &&
     boolSetting(objectiveAiMasterSetting) &&
@@ -154,7 +155,7 @@ export default async function StudentProblemDetailPage({
 
   return (
     <>
-      <Link className="academy-text-link mb-4" href={returnTo}><ArrowLeft aria-hidden="true" size={15} />返回日常刷题</Link>
+      {!practiceAI && <Link className="academy-text-link mb-4" href={returnTo}><ArrowLeft aria-hidden="true" size={15} />返回日常刷题</Link>}
       {assignment ? (
         <section className="mb-5 flex flex-wrap items-center justify-between gap-3 border border-steel/30 bg-[#eef6fb] px-4 py-3">
           <div>
@@ -180,7 +181,8 @@ export default async function StudentProblemDetailPage({
         problemId={problem.id}
         requestPath={`/api/problems/${problem.id}/objective-explanation`}
       >
-      <ProblemWorkspace accountId={user.id} role={user.role} problemId={problem.id}>
+      <ProblemWorkspace accountId={user.id} role={user.role} problemId={problem.id}
+        assistant={practiceAI ? { title: problem.title, returnTo } : undefined}>
         <article className="surface min-w-0 p-5 md:p-6">
           <div className="flex flex-wrap items-center gap-3">
             <PageHeading kind="problem" className="break-words">{problem.title}</PageHeading>
@@ -249,11 +251,7 @@ export default async function StudentProblemDetailPage({
             draftContext={{ userId: user.id, role: user.role, scope: "practice" }}
             enableRewards
             aiCooldownSeconds={aiCooldownSeconds ?? undefined}
-            aiEnabled={
-              problemType === "programming" &&
-              boolSetting(aiPracticeEnabled) &&
-              Boolean(studentProfile?.aiAccessEnabled)
-            }
+            aiEnabled={practiceAI}
             aiStudentId={user.id}
             defaultCodeTemplate={defaultCodeTemplate}
             fromSubmissionId={

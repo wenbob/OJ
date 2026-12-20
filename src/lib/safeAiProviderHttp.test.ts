@@ -100,6 +100,7 @@ describe("safe AI provider address validation", () => {
   it("allows the local Codex proxy range only when a fixed official endpoint opts in", async () => {
     const proxyLookup = vi.fn(async () => [
       { address: "198.18.0.184", family: 4 as const },
+      { address: "2001:2::b8", family: 6 as const },
     ]) as never;
 
     await expect(
@@ -118,6 +119,18 @@ describe("safe AI provider address validation", () => {
         lookup: proxyLookup,
       }),
     ).rejects.toMatchObject({ kind: "unsafe-target" });
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      await expect(resolveSafeAiProviderTarget("https://api.deepseek.com/models", {
+        allowDevelopmentNetworkProxy: true, lookup: proxyLookup,
+      })).rejects.toMatchObject({ kind: "unsafe-target" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await expect(resolveSafeAiProviderTarget("https://api.deepseek.com/models", {
+      allowDevelopmentNetworkProxy: true,
+      lookup: vi.fn(async () => [{ address: "2001:2::b8", family: 6 }]) as never,
+    })).rejects.toMatchObject({ kind: "unsafe-target" });
   });
 });
 

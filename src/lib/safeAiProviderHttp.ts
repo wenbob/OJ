@@ -77,6 +77,7 @@ for (const [network, prefix] of [
 
 const developmentNetworkProxyRange = new BlockList();
 developmentNetworkProxyRange.addSubnet("198.18.0.0", 15, "ipv4");
+developmentNetworkProxyRange.addSubnet("2001:2::", 48, "ipv6");
 
 function normalizedHostname(url: URL) {
   return url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
@@ -190,15 +191,20 @@ export async function resolveSafeAiProviderTarget(
     )
     .map((item) => ({ address: item.address, family: item.family }));
 
+  // Some development proxies also synthesize a companion AAAA record.
+  // Only tolerate that pair for an official host with a pinned IPv4 target.
+  const useDevelopmentProxy = allowDevelopmentNetworkProxy && allowLocalDevelopment &&
+    process.env.NODE_ENV !== "production" &&
+    (url.origin === "https://api.deepseek.com" || url.origin === "https://ark.cn-beijing.volces.com") &&
+    normalizedAddresses.some(item => item.family === 4 &&
+      developmentNetworkProxyRange.check(item.address, "ipv4"));
   const allAllowed = localDevelopmentTarget
     ? normalizedAddresses.every((item) => isLoopbackAddress(item.address))
     : normalizedAddresses.every(
         (item) =>
           isPublicAiProviderAddress(item.address) ||
-          (allowDevelopmentNetworkProxy &&
-            process.env.NODE_ENV !== "production" &&
-            item.family === 4 &&
-            developmentNetworkProxyRange.check(item.address, "ipv4")),
+          (useDevelopmentProxy &&
+            developmentNetworkProxyRange.check(item.address, item.family === 4 ? "ipv4" : "ipv6")),
       );
   if (!normalizedAddresses.length || !allAllowed) {
     throw new SafeAiProviderHttpError(

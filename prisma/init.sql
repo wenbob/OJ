@@ -398,7 +398,7 @@ INSERT INTO "SystemSetting" ("key", "value", "createdAt", "updatedAt")
 VALUES ('aiBaseUrl', 'https://api.deepseek.com', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 INSERT INTO "SystemSetting" ("key", "value", "createdAt", "updatedAt")
-VALUES ('aiModel', 'deepseek-v4-pro', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+VALUES ('aiModel', 'deepseek-flash', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 INSERT INTO "SystemSetting" ("key", "value", "createdAt", "updatedAt")
 VALUES ('aiThinkingMode', 'enabled', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
@@ -413,7 +413,7 @@ INSERT INTO "SystemSetting" ("key", "value", "createdAt", "updatedAt")
 VALUES ('aiObjectiveBaseUrl', 'https://api.deepseek.com', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 INSERT INTO "SystemSetting" ("key", "value", "createdAt", "updatedAt")
-VALUES ('aiObjectiveModel', 'deepseek-v4-pro', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+VALUES ('aiObjectiveModel', 'deepseek-flash', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 INSERT INTO "SystemSetting" ("key", "value", "createdAt", "updatedAt")
 VALUES ('aiObjectiveThinkingMode', 'enabled', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);

@@ -135,7 +135,7 @@ export function ProblemRunPanel({
     pending || submitPending || disabled || cooldownSeconds > 0;
 
   return (
-    <div className="mt-4">
+    <div className="mt-4 ws-trial">
       <section className="border border-steel/25 bg-[#f3f8fb] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

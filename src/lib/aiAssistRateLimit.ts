@@ -84,18 +84,23 @@ export function reserveAiProviderRequest({
   activeAccountProfileKeys.add(accountKey);
   if (requestKey) activeResourceKeys.add(requestKey);
   activeReservationCount += 1;
-  let providerRequestStarted = false;
+  let providerRequestStartedAt: number | undefined;
   let released = false;
 
   return {
     allowed: true as const,
     markProviderRequest(providerRequestAt = Date.now()) {
-      if (providerRequestStarted) return;
-      providerRequestStarted = true;
+      if (providerRequestStartedAt !== undefined) return;
+      providerRequestStartedAt = providerRequestAt;
       cooldowns.set(accountKey, providerRequestAt);
     },
     providerRequestStarted() {
-      return providerRequestStarted;
+      return providerRequestStartedAt !== undefined;
+    },
+    remainingCooldownSeconds(at = Date.now()) {
+      if (providerRequestStartedAt === undefined) return 0;
+      const elapsedMs = Math.max(0, at - providerRequestStartedAt);
+      return Math.max(0, Math.ceil((cooldownMs - elapsedMs) / 1_000));
     },
     release() {
       if (released) return;

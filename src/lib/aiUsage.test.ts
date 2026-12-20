@@ -40,6 +40,15 @@ describe("AI usage analytics", () => {
     });
   });
 
+  it("includes all three coach levels in the existing next-step filter", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValueOnce([]);
+    vi.mocked(prisma.aiConversationTurn.findMany).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    await getAiUsageDashboard(readAiUsageFilters(new URLSearchParams("mode=next_step")));
+    expect(vi.mocked(prisma.aiConversationTurn.findMany).mock.calls[0][0]?.where?.mode)
+      .toEqual({ in: ["next_step", "coach_hint_1", "coach_hint_2", "coach_hint_2_condition", "coach_hint_3"] });
+    expect(readAiUsageFilters(new URLSearchParams("mode=coach_hint_2")).mode).toBe("coach_hint_2");
+  });
+
   it("separates student usage, provider calls, cache hits, failures, and tokens", async () => {
     vi.mocked(prisma.user.findMany).mockResolvedValueOnce([
       { id: 1, username: "a", studentProfile: { aiAccessEnabled: true } },

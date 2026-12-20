@@ -1,12 +1,17 @@
 "use client";
 
-import { Focus, GripVertical, Minimize2 } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, BookOpen, Focus, GripVertical, Lightbulb, Minimize2 } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "./problemWorkspace.css";
+import "./practiceAssistant.css";
 
-type Panel = "statement" | "answer" | "results";
+type Panel = "statement" | "answer" | "results" | "assistant";
 type Workspace = {
+  assistant: HTMLDivElement | null;
+  assistantTitle?: string;
+  assistantOpened: boolean;
   actions: HTMLDivElement | null;
   feedback: HTMLDivElement | null;
   showAnswer: () => void;
@@ -48,12 +53,15 @@ export function WorkspaceFeedback({ title, children }: { title: string; children
 
 const clamp = (value: number) => Math.max(38, Math.min(62, Math.round(value)));
 
-export function ProblemWorkspace({ accountId, role, problemId, children }: {
+export function ProblemWorkspace({ accountId, role, problemId, assistant, children }: {
+  assistant?: { title: string; returnTo: string };
   accountId: number; role: string; problemId: number; children: ReactNode;
 }) {
   const storageKey = "oj:workspace:v1:" + accountId + ":" + role;
   const [split, setSplit] = useState(55);
   const [focus, setFocus] = useState(false);
+  const [assistantPane, setAssistantPane] = useState<HTMLDivElement | null>(null);
+  const [opened, setOpened] = useState(false);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const [feedback, setFeedback] = useState<HTMLDivElement | null>(null);
   const [panel, setPanel] = useState<Panel>("statement");
@@ -65,6 +73,7 @@ export function ProblemWorkspace({ accountId, role, problemId, children }: {
     previousProblem.current = problemId;
     const frame = requestAnimationFrame(() => {
       setPanel("statement");
+      setOpened(false);
       for (const child of grid.current?.children ?? []) child.scrollTop = 0;
     });
     return () => cancelAnimationFrame(frame);
@@ -133,18 +142,35 @@ export function ProblemWorkspace({ accountId, role, problemId, children }: {
   }
   function drag(x: number, save: boolean) {
     const rect = grid.current?.getBoundingClientRect();
-    if (rect && rect.width > 16) resizeTo((x - rect.left - 8) * 100 / (rect.width - 16), save);
+    const grip = assistant ? 22 : 16;
+    if (rect && rect.width > grip) resizeTo((x - rect.left - grip / 2) * 100 / (rect.width - grip), save);
   }
 
+  const activePanel = panel === "assistant" && !assistant ? "statement" : panel;
+  const panels: Panel[] = assistant ? ["statement", "answer", "assistant", "results"] : ["statement", "answer", "results"];
+  const panelNames = { statement: "题面", answer: "作答", results: "结果", assistant: "AI 学习助手" };
   return (
-    <Context.Provider value={{ actions, feedback, showAnswer, selectQuestion }}>
-      <div className="ws" ref={root} data-focus={focus} data-panel={panel} data-problem={problemId}>
+    <Context.Provider value={{ actions, feedback, showAnswer, selectQuestion,
+      assistant: assistantPane, assistantTitle: assistant?.title, assistantOpened: opened }}>
+      <div className="ws" ref={root} data-focus={focus} data-panel={activePanel} data-assist={assistant ? "true" : undefined} data-problem={problemId}>
         <div className="ws-toolbar">
-          <div className="ws-desktop"><strong>做题工作区</strong><span>#{problemId}</span></div>
+          {assistant ? (
+            <Link className="ws-back" aria-label="返回日常刷题" href={assistant.returnTo}>
+              <ArrowLeft aria-hidden="true" size={17} /><span>返回日常刷题</span>
+            </Link>
+          ) : <div className="ws-desktop"><strong>做题工作区</strong><span>#{problemId}</span></div>}
           <div className="ws-panels" role="group" aria-label="切换做题面板">
-            {(["statement", "answer", "results"] as const).map((key, i) => (
-              <button type="button" key={key} aria-pressed={panel === key} onClick={() => setPanel(key)}>
-                {["题面", "作答", "结果"][i]}
+            {panels.map(key => (
+              <button type="button" key={key} data-view={key} aria-label={panelNames[key]}
+                aria-pressed={activePanel === key} onClick={() => {
+                  if (key === "assistant") setOpened(true);
+                  setPanel(key);
+                }}>
+                {key === "assistant" ? (
+                  <><Lightbulb size={17} /><span className="ws-full-label">AI 学习助手</span><span className="ws-short-label">AI 助手</span></>
+                ) : key === "statement" && assistant ? (
+                  <><BookOpen size={17} />题面</>
+                ) : panelNames[key]}
               </button>
             ))}
           </div>
@@ -156,6 +182,7 @@ export function ProblemWorkspace({ accountId, role, problemId, children }: {
         </div>
         <div className="ws-grid" ref={grid} style={{ "--ws-left": split + "fr", "--ws-right": 100 - split + "fr" } as CSSProperties}>
           {children}
+          {assistant && <div className="ws-assistant surface" ref={setAssistantPane} />}
           <div className="ws-grip" role="separator" aria-orientation="vertical" aria-label="调整题面宽度"
             aria-valuemin={38} aria-valuemax={62} aria-valuenow={split} aria-valuetext={split + "%"}
             title="拖动或按方向键调整，双击恢复默认" tabIndex={0}

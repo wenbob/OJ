@@ -57,9 +57,9 @@ test("local Monaco, split controls, focus, AI and mobile results keep one draft"
   await expect(page.locator("[data-app-shell-header]")).toBeHidden();
   const ai = page.getByRole("heading", { name: "AI 学习助手" });
   await expect(ai).toHaveCount(0);
-  await page.locator(".ws-grid aside summary").filter({ hasText: "AI 学习助手" }).click();
+  await button(page, "AI 学习助手").click();
   await expect(ai).toBeVisible();
-  await page.locator(".ws-grid aside summary").filter({ hasText: "AI 学习助手" }).click();
+  await button(page, "题面").click();
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-app-shell-header]")).toBeVisible();
   await expect(editor).toBeVisible();

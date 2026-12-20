@@ -94,8 +94,10 @@ vi.mock("@/lib/prisma", () => ({
     studentProfile: {
       findUnique: vi.fn(async () => ({ aiAccessEnabled: true })),
     },
+    studentLearningStage: { findFirst: vi.fn(async () => null) },
     submission: {
       findFirst: vi.fn(async () => ({
+        code: "int answer;",
         errorMessage: "第 3 行缺少右括号",
         passedCount: 0,
         status: "Compile Error",
@@ -771,8 +773,56 @@ describe("POST /api/ai/problem-assist", () => {
     );
   });
 
+  it("omits verdicts and diagnostics from a different draft", async () => {
+    vi.mocked(prisma.submission.findFirst).mockResolvedValueOnce({
+      code: "OLD_SOURCE",
+      errorMessage: "OLD_DIAGNOSTIC",
+      status: "Compile Error",
+      passedCount: 0, totalCount: 2,
+    } as never);
+    const response = await POST(request({ problemId: 10, mode: "code_review", code: "\nint current;" }) as never);
+    expect(response.status).toBe(200);
+    const [prompt, , , , context] = vi.mocked(requestDeepSeekAdvice).mock.calls[0];
+    expect(prompt).toContain("2: int current;");
+    expect(prompt).not.toMatch(/OLD_SOURCE|OLD_DIAGNOSTIC|Compile Error/);
+    expect(context?.guide.draft).toBe("edited");
+    expect(createPendingAiUsageTurn).toHaveBeenCalledWith(expect.objectContaining({ mode: "code_review" }));
+    expect(JSON.stringify(vi.mocked(createPendingAiUsageTurn).mock.calls)).not.toContain("int current;");
+  });
+
+  it("adapts a repeated hint without trusting a client-specified level", async () => {
+    const body = { problemId: 10, mode: "next_step", code: "int answer;", history: [
+      { role: "user", content: "请告诉我接下来最应该做什么" },
+      { role: "assistant", content: "再看看输入。" },
+    ] };
+    expect((await POST(request({ ...body, hintLevel: 2 }) as never)).status).toBe(400);
+    expect((await POST(request(body) as never)).status).toBe(200);
+    const [prompt, , , , context] = vi.mocked(requestDeepSeekAdvice).mock.calls[0];
+    expect(context?.guide).toMatchObject({ draft: "submitted", repeat: true, status: "Compile Error" });
+    expect(prompt).toContain("再看看输入");
+    expect(prompt).toContain("首个编译错误");
+    expect(prompt).toContain("别重复");
+  });
+
+  it("distinguishes a second reading in the shared cache without including code or chat", async () => {
+    const body = { problemId: 10, mode: "overview", code: "PRIVATE_DRAFT",
+      history: [{ role: "user", content: "PRIVATE_HISTORY" }] };
+    expect((await POST(request(body) as never)).status).toBe(200);
+    clearAiAssistCooldowns();
+    const second = { ...body, reread: true };
+    expect((await POST(request(second) as never)).status).toBe(200);
+    expect((await (await POST(request(second) as never)).json()).cached).toBe(true);
+    const calls = vi.mocked(requestDeepSeekAdvice).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0]).not.toEqual(calls[1][0]);
+    expect(calls[1][0]).toContain("再次读题");
+    expect(JSON.stringify(calls.map(args => args[0]))).not.toMatch(/PRIVATE_DRAFT|PRIVATE_HISTORY/);
+    expect(prisma.submission.findFirst).not.toHaveBeenCalled();
+  });
+
   it("never sends runtime error text from a formal submission to the AI provider", async () => {
     vi.mocked(prisma.submission.findFirst).mockResolvedValueOnce({
+      code: "int answer;",
       errorMessage: "HIDDEN_STDERR_AI_PROMPT",
       passedCount: 0,
       status: "Runtime Error",

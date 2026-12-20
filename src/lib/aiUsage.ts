@@ -11,6 +11,15 @@ export const AI_USAGE_MODES = [
   "next_step",
   "code_review",
   "question",
+  "coach_overview",
+  "coach_hint_1",
+  "coach_hint_2",
+  "coach_hint_2_condition",
+  "coach_hint_3",
+  "coach_code_review",
+  "coach_question",
+  "coach_check",
+  "coach_feedback",
   "objective_explanation",
 ] as const;
 export const AI_USAGE_STATUSES = ["pending", "success", "cached", "failed", "interrupted"] as const;
@@ -33,7 +42,25 @@ export const aiUsageModeLabels: Record<string, string> = {
   next_step: "下一步提示",
   code_review: "检查当前代码",
   question: "自由提问",
+  coach_overview: "辅导 · 读懂题目",
+  coach_hint_1: "提示 1 · 找线索",
+  coach_hint_2: "提示 2 · 举例子",
+  coach_hint_2_condition: "提示 2 · 拆条件",
+  coach_hint_3: "提示 3 · 动手验证",
+  coach_code_review: "辅导 · 检查代码",
+  coach_question: "辅导 · 追问",
+  coach_check: "理解检查 · 提问",
+  coach_feedback: "理解检查 · 点评",
   objective_explanation: "选择判断解析",
+};
+
+// Existing staff filters cover both generations. A specific coach mode
+// remains available for a narrow query without grouping different levels.
+const coachModesByAction: Record<string, string[]> = {
+  overview: ["coach_overview"],
+  next_step: ["coach_hint_1", "coach_hint_2", "coach_hint_2_condition", "coach_hint_3"],
+  code_review: ["coach_code_review"],
+  question: ["coach_question"],
 };
 
 export const aiUsageStatusLabels: Record<string, string> = {
@@ -273,6 +300,7 @@ function buildTurnWhere(
   rangeOverride?: { gte?: Date; lt?: Date },
 ): Prisma.AiConversationTurnWhereInput {
   const range = rangeOverride || buildAiUsageDateRange(filters, now);
+  const coachModes = coachModesByAction[filters.mode];
   return {
     ...(range.gte || range.lt
       ? {
@@ -282,7 +310,7 @@ function buildTurnWhere(
           },
         }
       : {}),
-    ...(filters.mode ? { mode: filters.mode } : {}),
+    ...(filters.mode ? { mode: coachModes ? { in: [filters.mode, ...coachModes] } : filters.mode } : {}),
     ...(filters.status ? { status: filters.status } : {}),
     conversation: {
       ...(filters.studentId ? { studentId: filters.studentId } : {}),

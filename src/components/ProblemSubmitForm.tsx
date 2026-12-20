@@ -548,6 +548,11 @@ function ProblemSubmitFormContent({
           document.body,
         )
       : null;
+  const draftNote = (
+    <p className={`text-xs font-semibold ${draftStatus === "error" ? "text-amber-800" : "text-ink-600"} ${workspace?.assistantTitle === undefined ? "mt-2" : ""}`} data-testid="draft-status" role="status">
+      {draftStatus === "loading" ? "正在读取本机草稿…" : draftStatus === "ready" ? "输入后自动保存到本机" : draftStatus === "saved" ? "已保存到本机" : "本机草稿保存不可用，请复制保留当前内容。仍可正常提交。"}
+    </p>
+  );
   const submitButton = (
     <button
       className="btn btn-primary"
@@ -563,19 +568,29 @@ function ProblemSubmitFormContent({
 
   return (
     <>
-      {aiEnabled && !objective ? (
-        <details className="surface p-3" onToggle={event => { if (event.currentTarget.open) setAiOpened(true); }}>
-          <summary className="cursor-pointer text-sm font-bold text-steel">AI 学习助手</summary>
-          {aiOpened && <ProblemAiAssist
-          code={code}
-          endpoint={aiEndpoint}
-          examId={aiExamId ?? examId}
-          initialCooldownSeconds={aiCooldownSeconds}
-          problemId={problemId}
-          studentId={aiStudentId}
-          />}
-        </details>
-      ) : null}
+      {aiEnabled && !objective && (workspace?.assistantTitle !== undefined
+        ? workspace.assistant && workspace.assistantOpened && createPortal(
+          <ProblemAiAssist
+            key={storageKey}
+            title={workspace.assistantTitle}
+            code={code}
+            endpoint={aiEndpoint}
+            initialCooldownSeconds={aiCooldownSeconds}
+            problemId={problemId}
+            studentId={aiStudentId}
+          />, workspace.assistant)
+        : <details className="surface p-3" onToggle={event => { if (event.currentTarget.open) setAiOpened(true); }}>
+            <summary className="cursor-pointer text-sm font-bold text-steel">AI 学习助手</summary>
+            {aiOpened && <ProblemAiAssist
+              code={code}
+              endpoint={aiEndpoint}
+              examId={aiExamId ?? examId}
+              initialCooldownSeconds={aiCooldownSeconds}
+              problemId={problemId}
+              studentId={aiStudentId}
+            />}
+          </details>
+      )}
       <section className={`surface ws-form ${objectiveCompact && objective ? "p-4" : "p-5"}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -584,6 +599,7 @@ function ProblemSubmitFormContent({
           </h2>
         </div>
         {objective && <span className="text-xs font-bold text-steel">共 {objectiveItems.length} 题</span>}
+        {workspace?.assistantTitle !== undefined && draftNote}
       </div>
       {alternative ? (
         <div className="mt-3 rounded-xl border border-steel/20 bg-steel/5 p-3 text-sm" role="group" aria-label="历史提交与本机草稿">
@@ -613,7 +629,7 @@ function ProblemSubmitFormContent({
           </div>
         </div>
       ) : null}
-      <div className="mt-4">
+      <div className="mt-4 ws-editor-wrap">
         {draftStatus === "loading" ? (
           <div style={{ height: "min(44dvh, 460px)" }} />
         ) : objective ? (
@@ -629,7 +645,7 @@ function ProblemSubmitFormContent({
         ) : (
           <CodeEditor
             key={storageKey}
-            height="clamp(240px, 42dvh, 620px)"
+            height={workspace?.assistantTitle !== undefined ? "100%" : "clamp(240px, 42dvh, 620px)"}
             language="cpp"
             value={code}
             onChange={editDraft}
@@ -637,9 +653,7 @@ function ProblemSubmitFormContent({
           />
         )}
       </div>
-      <p className={`mt-2 text-xs font-semibold ${draftStatus === "error" ? "text-amber-800" : "text-ink-600"}`} data-testid="draft-status" role="status">
-        {draftStatus === "loading" ? "正在读取本机草稿…" : draftStatus === "ready" ? "输入后自动保存到本机" : draftStatus === "saved" ? "已保存到本机" : "本机草稿保存不可用，请复制保留当前内容。仍可正常提交。"}
-      </p>
+      {workspace?.assistantTitle === undefined && draftNote}
       {group && examGroups && <ExamSaveStatus group={group} groups={examGroups} />}
       {loadMessage ? (
         <p className="mt-3 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">

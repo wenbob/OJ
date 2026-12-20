@@ -61,6 +61,10 @@ beforeEach(() => {
 });
 
 describe("AI assist settings", () => {
+  it("defaults to Flash for both DeepSeek profiles", () => {
+    expect(defaultSystemSettings.aiModel).toBe("deepseek-flash");
+    expect(defaultSystemSettings.aiObjectiveModel).toBe("deepseek-flash");
+  });
   it("defaults practice AI to disabled", () => {
     expect(defaultSystemSettings.aiPracticeEnabled).toBe("false");
   });
@@ -84,6 +88,27 @@ describe("AI assist settings", () => {
 });
 
 describe("AI assist prompts", () => {
+  it("rejects copied code, invented lines and extra issues during practice", () => {
+    const check = { mode: "code_review", code: "\nif (value > 3) count++;\nreturn 0;",
+      guide: { approach: "walkthrough", draft: "edited", repeat: false } } as const;
+    expect(sanitizeAiAssistResponse("第 2 行，想想刚好相等时会不会少计。", check)).toContain("第 2 行");
+    expect(sanitizeAiAssistResponse("第 2 行可能漏算。相等时第 2 行会怎么判断？", check)).toContain("漏算");
+    for (const invalid of ["第 1 行，留意条件。", "第 4 行，想一想。", "第 2 行和第 3 行，核对一下。",
+      "第 2 行，count++;", "正确答案是 18", "这是隐藏测试。"]) {
+      expect(sanitizeAiAssistResponse(invalid, check)).toBe("");
+    }
+    expect(sanitizeAiAssistResponse("第 2 行有问题。", { ...check, guide: { ...check.guide, draft: "empty" } })).toBe("");
+  });
+
+  it("handles a blank template and a passed draft without inventing a defect", () => {
+    const guide = { approach: "beginner", draft: "empty", repeat: false } as const;
+    const start = buildAiAssistPrompt({ mode: "code_review", problem: context, guide });
+    expect(start).toContain("还没有解题逻辑");
+    const passed = buildAiAssistPrompt({ mode: "code_review", problem: context,
+      guide: { ...guide, draft: "submitted", status: "Accepted" } });
+    expect(passed).toContain("已经通过");
+    expect(passed).not.toContain("模板");
+  });
   it("allows long-running V4 Pro reasoning before timing out", () => {
     expect(AI_ASSIST_TIMEOUT_MS).toBe(240_000);
   });

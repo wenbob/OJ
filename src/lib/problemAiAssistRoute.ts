@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { AI_CHAT_QUICK_PROMPTS } from "./aiChat";
+import { getPracticeApproach } from "./practiceTeaching";
 import {
   AI_ASSIST_MAX_ASSISTANT_MESSAGE_CHARS,
   AI_ASSIST_MAX_CODE_BYTES,
@@ -11,6 +13,8 @@ import {
   type AiAssistProviderTelemetry,
   type AiAssistHistoryMessage,
   type AiAssistMode,
+  type AiCoachContext,
+  type PracticeGuide,
 } from "@/lib/aiAssist";
 import {
   createAiProviderFingerprint,
@@ -56,6 +60,7 @@ import {
 import {
   aiProgrammingPromptSettingKeys,
   boolSetting,
+  getDefaultCppTemplate,
   getSetting,
 } from "@/lib/settings";
 import { sanitizeSubmissionForStudent } from "@/lib/submissionVisibility";
@@ -121,6 +126,7 @@ async function requestValidAiAdvice(
   prompt: string,
   config: AiProviderRuntimeConfig,
   onProviderRequest: () => void,
+  coach?: AiCoachContext,
 ) {
   const maxAttempts = 2;
   let lastError: unknown;
@@ -128,6 +134,13 @@ async function requestValidAiAdvice(
   let telemetry = { ...emptyAiProviderTelemetry };
   let retryInstruction =
     "上一次回答没有通过安全检查。请不要抄写、引用或改写学生的任何一行源码，不要出现代码符号、代码语句或完整表达式。只用行号和自然语言说明问题与下一步。";
+  if (coach) {
+    retryInstruction = "上一次回答没有通过安全检查。重新用两句简短的口语表达，共不超过 90 字。" +
+      (coach.mode === "code_review" && coach.guide.draft !== "empty"
+        ? "定位有把握时只在开头写一次真实行号，然后说一种具体情形和一个自查方法。"
+        : "不用行号，不分步骤，只讲眼前的一个重点。") +
+      "只用汉字、数字和中文标点。比较关系用中文词语，不出现字母、运算符、变量名、源代码、替换写法、最终答案或测试结果。";
+  }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
@@ -143,7 +156,7 @@ async function requestValidAiAdvice(
         }, () => {
           onProviderRequest();
           providerCallCount += 1;
-        })
+        }, coach)
       ).trim();
       if (!advice) {
         throw new Error("AI 这次没有返回清楚的思路，请稍后再试。");
@@ -214,6 +227,7 @@ class AiAssistResponseError extends Error {
 async function executeLoggedAiAssist({
   cacheKey,
   cachedAdvice,
+  coach,
   config,
   cooldownSeconds,
   onProviderRequest,
@@ -223,6 +237,7 @@ async function executeLoggedAiAssist({
 }: {
   cacheKey: string | null;
   cachedAdvice: string | null;
+  coach?: AiCoachContext;
   config: AiProviderRuntimeConfig;
   cooldownSeconds: number;
   onProviderRequest: () => void;
@@ -252,7 +267,7 @@ async function executeLoggedAiAssist({
 
   let result: Awaited<ReturnType<typeof requestValidAiAdvice>>;
   try {
-    result = await requestValidAiAdvice(prompt, config, onProviderRequest);
+    result = await requestValidAiAdvice(prompt, config, onProviderRequest, coach);
   } catch (error) {
     const safeError = safeAiAssistErrorMessage(error);
     try {
@@ -320,6 +335,8 @@ async function executeLoggedAiAssist({
 function createAiAssistStreamResponse({
   conversationId,
   execute,
+  overview,
+  remainingCooldownSeconds,
   release,
   requestId,
 }: {
@@ -329,6 +346,8 @@ function createAiAssistStreamResponse({
     cached: boolean;
     cooldownSeconds: number;
   }>;
+  overview: boolean;
+  remainingCooldownSeconds: () => number;
   release: () => void;
   requestId: string;
 }) {
@@ -350,7 +369,7 @@ function createAiAssistStreamResponse({
         event: "status",
         data: {
           phase: "thinking",
-          message: "AI 已收到问题，正在结合题目和你的代码思考……",
+          message: overview ? "AI 已收到问题，正在读题……" : "AI 已收到问题，正在结合题目和你的代码思考……",
           elapsedSeconds: 0,
         },
       });
@@ -386,6 +405,7 @@ function createAiAssistStreamResponse({
             data: {
               cached: result.cached,
               cooldownSeconds: result.cooldownSeconds,
+              remainingCooldownSeconds: remainingCooldownSeconds(),
               conversationId,
               requestId,
             },
@@ -404,6 +424,7 @@ function createAiAssistStreamResponse({
                 error instanceof AiAssistResponseError
                   ? error.cooldownSeconds
                   : 0,
+              remainingCooldownSeconds: remainingCooldownSeconds(),
               requestId,
               status: error instanceof AiAssistResponseError ? error.status : 502,
             },
@@ -511,6 +532,12 @@ export async function handleProblemAssist(
   }
   if (!mode) {
     return NextResponse.json({ error: "AI 类型不合法" }, { status: 400 });
+  }
+  if (record.coach !== undefined || record.hintLevel !== undefined || record.hintFormat !== undefined ||
+      record.review !== undefined || record.reviewSubmissionId !== undefined || record.reviewQuestionId !== undefined ||
+      conversationId.startsWith("reflect-") ||
+      (record.reread !== undefined && (mode !== "overview" || typeof record.reread !== "boolean"))) {
+    return NextResponse.json({ error: "请刷新页面后重新提问。" }, { status: 400 });
   }
   if (record.code !== undefined && typeof record.code !== "string") {
     return NextResponse.json({ error: "当前代码格式不合法" }, { status: 400 });
@@ -753,6 +780,11 @@ export async function handleProblemAssist(
     examTitle = exam.title;
   }
 
+  // Use the effective exam scope, even when a client omitted examId.
+  const practice = options.audience === "student" && examId === null && mode !== "question";
+  const userContent = mode === "question" ? question : AI_CHAT_QUICK_PROMPTS[mode];
+  const promptHistory = mode === "overview" ? [] : parsedHistory.history;
+  const promptCode = mode === "overview" ? "" : code;
   const latestSubmissionRecord =
     mode === "overview"
       ? null
@@ -761,28 +793,57 @@ export async function handleProblemAssist(
             userId: auth.user.id,
             problemId,
             ...(options.audience === "staff" || examId === null
-              ? { submissionType: "practice" }
+              ? { submissionType: "practice", examId: null }
               : { examId, submissionType: "exam" }),
           },
-          orderBy: { createdAt: "desc" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           select: {
+            code: practice,
             errorMessage: true,
             passedCount: true,
             status: true,
             totalCount: true,
           },
         });
-  const latestSubmission = latestSubmissionRecord
-    ? sanitizeSubmissionForStudent(latestSubmissionRecord)
+  // Only compare the two versions locally. Do not send a previous submission,
+  // its error, or its pass/fail status with a different draft.
+  const normalizeLines = (value: string) => value.replace(/\r\n?/g, "\n");
+  const sameDraft = latestSubmissionRecord && (!practice ||
+    (typeof latestSubmissionRecord.code === "string" &&
+     normalizeLines(latestSubmissionRecord.code) === normalizeLines(promptCode)));
+  const latestSubmission = sameDraft && latestSubmissionRecord
+    ? sanitizeSubmissionForStudent({
+        status: latestSubmissionRecord.status,
+        errorMessage: latestSubmissionRecord.errorMessage,
+        passedCount: latestSubmissionRecord.passedCount,
+        totalCount: latestSubmissionRecord.totalCount,
+      })
     : null;
+  let guide: PracticeGuide | undefined;
+  if (practice) {
+    const [approach, template] = await Promise.all([
+      getPracticeApproach(auth.user.id).catch(() => "plain" as const),
+      mode === "overview" ? "" : getDefaultCppTemplate(),
+    ]);
+    const empty = !promptCode.trim() || normalizeLines(promptCode).trim() === normalizeLines(template).trim();
+    const lastPrompt = promptHistory.at(-2);
+    guide = {
+      approach,
+      draft: empty ? "empty" : latestSubmission ? "submitted" : "edited",
+      status: latestSubmission?.status,
+      repeat: mode === "overview" ? record.reread === true :
+        lastPrompt?.role === "user" && lastPrompt.content === userContent && promptHistory.at(-1)?.role === "assistant",
+    };
+  }
 
   const customInstruction = await getSetting(
     aiProgrammingPromptSettingKeys[mode],
   );
   const prompt = buildAiAssistPrompt({
-    code: mode === "overview" ? "" : code,
+    code: promptCode,
+    guide,
     customInstruction,
-    history: mode === "overview" ? [] : parsedHistory.history,
+    history: promptHistory,
     latestSubmission,
     mode,
     problem: {
@@ -861,6 +922,7 @@ export async function handleProblemAssist(
       advice: existingTurn.advice,
       cached: existingTurn.cached,
       cooldownSeconds: 0,
+      remainingCooldownSeconds: 0,
       conversationId: existingTurn.conversationId,
       replayed: true,
       requestId: existingTurn.requestId,
@@ -871,6 +933,7 @@ export async function handleProblemAssist(
       {
         error: existingTurn.error,
         cooldownSeconds: 0,
+        remainingCooldownSeconds: 0,
         conversationId: existingTurn.conversationId,
         replayed: true,
         requestId: existingTurn.requestId,
@@ -887,6 +950,7 @@ export async function handleProblemAssist(
     (auth.user.role === "student" ? 20 : 30);
   let release = () => {};
   let onProviderRequest = () => {};
+  let remainingCooldownSeconds = () => 0;
 
   if (!cachedAdvice) {
     const reservation = reserveAiAssistRequest({
@@ -904,6 +968,7 @@ export async function handleProblemAssist(
         {
           error,
           retryAfterSeconds: reservation.retryAfterSeconds,
+          remainingCooldownSeconds: reservation.reason === "cooldown" ? reservation.retryAfterSeconds : 0,
         },
         {
           headers: { "Retry-After": String(reservation.retryAfterSeconds) },
@@ -913,6 +978,7 @@ export async function handleProblemAssist(
     }
     release = reservation.release;
     onProviderRequest = reservation.markProviderRequest;
+    remainingCooldownSeconds = reservation.remainingCooldownSeconds;
   }
 
   try {
@@ -926,14 +992,7 @@ export async function handleProblemAssist(
       requestId,
       scope: examId === null ? "practice" : "exam",
       studentId: auth.user.id,
-      userContent:
-        mode === "question"
-          ? question
-          : mode === "overview"
-            ? "我想先理解这道题"
-            : mode === "next_step"
-              ? "请告诉我接下来最应该做什么"
-              : "请帮我检查当前代码哪里有问题",
+      userContent,
     });
   } catch (error) {
     release();
@@ -953,6 +1012,7 @@ export async function handleProblemAssist(
     executeLoggedAiAssist({
       cacheKey,
       cachedAdvice,
+      coach: guide ? { mode, code: promptCode, guide } : undefined,
       config: aiProviderConfig,
       cooldownSeconds: configuredCooldownSeconds,
       onProviderRequest,
@@ -965,6 +1025,8 @@ export async function handleProblemAssist(
     return createAiAssistStreamResponse({
       conversationId,
       execute,
+      overview: mode === "overview",
+      remainingCooldownSeconds,
       release,
       requestId,
     });
@@ -976,6 +1038,7 @@ export async function handleProblemAssist(
       advice: result.advice,
       cached: result.cached,
       cooldownSeconds: result.cooldownSeconds,
+      remainingCooldownSeconds: remainingCooldownSeconds(),
       conversationId,
       requestId,
     });
@@ -990,6 +1053,7 @@ export async function handleProblemAssist(
           error instanceof AiAssistResponseError
             ? error.cooldownSeconds
             : 0,
+        remainingCooldownSeconds: remainingCooldownSeconds(),
         conversationId,
         requestId,
       },
