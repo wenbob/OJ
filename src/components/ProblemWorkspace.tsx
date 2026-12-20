@@ -54,7 +54,7 @@ export function WorkspaceFeedback({ title, children }: { title: string; children
 const clamp = (value: number) => Math.max(38, Math.min(62, Math.round(value)));
 
 export function ProblemWorkspace({ accountId, role, problemId, assistant, children }: {
-  assistant?: { title: string; returnTo: string };
+  assistant?: { title: string; returnTo: string; returnLabel?: string };
   accountId: number; role: string; problemId: number; children: ReactNode;
 }) {
   const storageKey = "oj:workspace:v1:" + accountId + ":" + role;
@@ -110,7 +110,15 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
     if (!element) return;
     const top = document.querySelector(".ws-exam-top");
     const header = document.querySelector("[data-app-shell-header]");
+    const roster = element.parentElement?.querySelector<HTMLElement>(":scope > .staff-practice-list");
     const resize = () => {
+      // Reveal the selected staff exercise without moving the whole page.
+      const active = roster?.querySelector<HTMLElement>('[data-active="true"]');
+      if (roster && active && roster.clientHeight > 0) {
+        const item = active.getBoundingClientRect();
+        const list = roster.getBoundingClientRect();
+        if (item.top < list.top || item.bottom > list.bottom) roster.scrollTop += item.top - list.top;
+      }
       // Allow long assignment banners or staff lists to scroll out of view.
       const reserved = Math.min(element.getBoundingClientRect().top + window.scrollY, window.innerHeight * 0.48);
       element.style.setProperty("--ws-offset", Math.max(reserved, top?.clientHeight ?? 0) + 12 + "px");
@@ -118,6 +126,7 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
     const observer = new ResizeObserver(resize);
     if (top) observer.observe(top);
     if (header) observer.observe(header);
+    if (roster) observer.observe(roster);
     observer.observe(element);
     window.addEventListener("resize", resize);
     resize();
@@ -147,6 +156,7 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
   }
 
   const activePanel = panel === "assistant" && !assistant ? "statement" : panel;
+  const returnLabel = assistant?.returnLabel ?? "返回日常刷题";
   const panels: Panel[] = assistant ? ["statement", "answer", "assistant", "results"] : ["statement", "answer", "results"];
   const panelNames = { statement: "题面", answer: "作答", results: "结果", assistant: "AI 学习助手" };
   return (
@@ -155,8 +165,8 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
       <div className="ws" ref={root} data-focus={focus} data-panel={activePanel} data-assist={assistant ? "true" : undefined} data-problem={problemId}>
         <div className="ws-toolbar">
           {assistant ? (
-            <Link className="ws-back" aria-label="返回日常刷题" href={assistant.returnTo}>
-              <ArrowLeft aria-hidden="true" size={17} /><span>返回日常刷题</span>
+            <Link className="ws-back" aria-label={returnLabel} href={assistant.returnTo}>
+              <ArrowLeft aria-hidden="true" size={17} /><span>{returnLabel}</span>
             </Link>
           ) : <div className="ws-desktop"><strong>做题工作区</strong><span>#{problemId}</span></div>}
           <div className="ws-panels" role="group" aria-label="切换做题面板">

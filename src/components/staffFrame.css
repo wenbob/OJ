@@ -113,6 +113,55 @@
 .staff-drawer .staff-nav-item { min-height: 45px; font-size: 15px; }
 .staff-drawer .staff-nav-top { padding-top: env(safe-area-inset-top); }
 
+/* Reserve the right pane for code, including on short laptop screens. */
+.staff-practice-heading > div, .staff-practice-heading > div > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin: 0;
+}
+.staff-practice-heading { padding-block: 6px; }
+.staff-practice-heading .arena-kicker { display: none; }
+.staff-practice-heading .arena-heading { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.staff-practice-heading p { font-size: 13px; }
+.staff-practice-list {
+  align-self: start;
+  min-width: 0;
+  max-height: calc(100dvh - var(--staff-bar) - 72px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 1279px) {
+  .staff-practice-grid:has(> .ws[data-assist]) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 6px;
+  }
+  .staff-practice-list { max-height: 114px; }
+  .staff-practice-list > div:first-child { display: none; }
+  .staff-practice-list .problem-entry {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; min-height: 56px;
+  }
+  .staff-practice-list .problem-entry > div { margin-top: 0; flex: none; }
+  .staff-practice-list .problem-entry-link { min-width: 0; }
+  .staff-practice-list .navigation-link-content {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px;
+  }
+  .staff-practice-list .navigation-link-content p:first-child { white-space: nowrap; align-self: center; }
+  .staff-practice-list .navigation-link-content p:last-of-type { margin: 0; grid-column: 2; overflow-wrap: anywhere; }
+  .staff-practice-list .problem-entry h3 { margin: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+}
+@media (max-width: 639px) {
+  .staff-practice-heading > div > div { display: contents; }
+  .staff-practice-heading p { flex-basis: 100%; }
+}
+@media (min-width: 1280px) and (max-width: 1535px) {
+  .staff-practice-grid:has(> .ws[data-assist]) {
+    grid-template-columns: clamp(160px, calc(100% - 862px), 212px) minmax(0, 1fr);
+  }
+}
+
 /* Leave the workspace its 840px split view even with the full sidebar.
    The roster grows back to 300px as soon as there is room. */
 @media (min-width: 1280px) {

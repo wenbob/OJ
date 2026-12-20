@@ -35,6 +35,7 @@ type FollowUp = {
 const AI_CHAT_MAX_QUESTION_CHARS = 300;
 
 export function ProblemAiAssist({
+  audience,
   code,
   title,
   endpoint = "/api/ai/problem-assist",
@@ -43,6 +44,7 @@ export function ProblemAiAssist({
   problemId,
   studentId,
 }: {
+  audience: "student" | "staff";
   code: string;
   title?: string;
   endpoint?: string;
@@ -53,7 +55,7 @@ export function ProblemAiAssist({
 }) {
   const practice = title !== undefined;
   const storageKey = createAiChatStorageKey({ examId, problemId, studentId });
-  const { startCooldown, remainingSeconds } = useAiCooldown(practice ? studentId : undefined);
+  const { startCooldown, remainingSeconds } = useAiCooldown(practice ? studentId : undefined, audience);
   // Keep version stamps in memory only. Never put draft text or a code hash into chat storage.
   const [draft, setDraft] = useState({ code, version: 0 });
   if (draft.code !== code) setDraft({ code, version: draft.version + 1 });
@@ -315,7 +317,7 @@ export function ProblemAiAssist({
     if (
       messages.length > 0 &&
       !window.confirm(
-        "确定清空当前面板吗？老师端已经保存的辅导记录会继续保留。",
+        audience === "staff" ? "确定清空当前面板的对话吗？" : "确定清空当前面板吗？老师端已经保存的辅导记录会继续保留。",
       )
     ) {
       return;

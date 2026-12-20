@@ -566,29 +566,28 @@ function ProblemSubmitFormContent({
     </button>
   );
 
+  // The panel and the inline exam assistant must use the same request scope.
+  const assistant = aiEnabled && !objective ? (
+    <ProblemAiAssist
+      key={storageKey}
+      title={workspace?.assistantTitle}
+      audience={draftContext.role === "student" ? "student" : "staff"}
+      code={code}
+      endpoint={aiEndpoint}
+      examId={aiExamId ?? examId}
+      initialCooldownSeconds={aiCooldownSeconds}
+      problemId={problemId}
+      studentId={aiStudentId}
+    />
+  ) : null;
+
   return (
     <>
-      {aiEnabled && !objective && (workspace?.assistantTitle !== undefined
-        ? workspace.assistant && workspace.assistantOpened && createPortal(
-          <ProblemAiAssist
-            key={storageKey}
-            title={workspace.assistantTitle}
-            code={code}
-            endpoint={aiEndpoint}
-            initialCooldownSeconds={aiCooldownSeconds}
-            problemId={problemId}
-            studentId={aiStudentId}
-          />, workspace.assistant)
+      {assistant && (workspace?.assistantTitle !== undefined
+        ? workspace.assistant && workspace.assistantOpened && createPortal(assistant, workspace.assistant)
         : <details className="surface p-3" onToggle={event => { if (event.currentTarget.open) setAiOpened(true); }}>
             <summary className="cursor-pointer text-sm font-bold text-steel">AI 学习助手</summary>
-            {aiOpened && <ProblemAiAssist
-              code={code}
-              endpoint={aiEndpoint}
-              examId={aiExamId ?? examId}
-              initialCooldownSeconds={aiCooldownSeconds}
-              problemId={problemId}
-              studentId={aiStudentId}
-            />}
+            {aiOpened && assistant}
           </details>
       )}
       <section className={`surface ws-form ${objectiveCompact && objective ? "p-4" : "p-5"}`}>

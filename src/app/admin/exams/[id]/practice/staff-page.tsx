@@ -23,7 +23,7 @@ import {
   StaffObjectiveAnswerVisibilityProvider,
 } from "@/components/StaffObjectiveAnswerVisibility";
 import { StatusBadge } from "@/components/StatusBadge";
-import { formatDate, formatRuntime } from "@/lib/format";
+import { StaffPracticeSubmission } from "@/components/StaffPracticeSubmission";
 import { getAiCooldownSeconds } from "@/lib/aiRuntimeSettings";
 import { getDisplaySamples } from "@/lib/problemSamples";
 import {
@@ -170,12 +170,13 @@ export async function StaffExamPracticePage({
     selectedProblemType === "objective" &&
     boolSetting(objectiveAiExplanationSetting);
   const staffProgrammingAiEnabled =
+    Boolean(selectedProblem) &&
     selectedProblemType === "programming" &&
     boolSetting(staffProgrammingAssistSetting);
 
   return (
     <>
-      <section className="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <section className={staffProgrammingAiEnabled ? "staff-practice-heading" : "mb-6 flex flex-wrap items-end justify-between gap-3"}>
         <div>
           <p className="arena-kicker">
             Exam Practice
@@ -184,13 +185,17 @@ export async function StaffExamPracticePage({
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <ProblemTypeBadge type={exam.examType} />
             <p className="text-sm font-semibold text-ink-600">
-              {role === "admin" ? "管理员" : "老师"}练习模式：不限时，不需要交卷，提交记录计入日常提交。
+              {staffProgrammingAiEnabled
+                ? "练习不限时，无需交卷，提交计入日常练习。"
+                : `${role === "admin" ? "管理员" : "老师"}练习模式：不限时，不需要交卷，提交记录计入日常提交。`}
             </p>
           </div>
         </div>
-        <Link className="btn btn-secondary" href={`${basePath}/exams`}>
-          返回模拟考试管理
-        </Link>
+        {!staffProgrammingAiEnabled && (
+          <Link className="btn btn-secondary" href={`${basePath}/exams`}>
+            返回模拟考试管理
+          </Link>
+        )}
       </section>
 
       {selectedProblem ? (
@@ -200,7 +205,7 @@ export async function StaffExamPracticePage({
           }`}
         >
           {showProblemList ? (
-            <aside className="surface overflow-hidden">
+            <aside className={`surface overflow-hidden${staffProgrammingAiEnabled ? " staff-practice-list" : ""}`} aria-label="考试题目">
               <div className="border-b border-ink-950/10 p-4">
                 <h2 className="font-black">考试题目</h2>
               </div>
@@ -218,6 +223,7 @@ export async function StaffExamPracticePage({
                       key={item.id}
                     >
                       <ProblemEntryLink
+                        aria-current={active ? "page" : undefined}
                         className="block"
                         contentAs="div"
                         contentClassName="w-full !flex-col !items-stretch"
@@ -263,10 +269,15 @@ export async function StaffExamPracticePage({
               canForceRegenerate
               problemId={selectedProblem.id}
             >
-            <ProblemWorkspace accountId={user.id} role={user.role} problemId={selectedProblem.id}>
+            <ProblemWorkspace
+              accountId={user.id} role={user.role} problemId={selectedProblem.id}
+              assistant={staffProgrammingAiEnabled
+                ? { title: selectedProblem.title, returnTo: `${basePath}/exams`, returnLabel: "返回模拟考试管理" }
+                : undefined}
+            >
             <article className="surface min-w-0 p-5 md:p-6">
               <div className="flex flex-wrap items-center gap-3">
-                <PageHeading as="h2" kind="problem">{selectedProblem.title}</PageHeading>
+                <PageHeading as="h2" kind="problem" className="break-words">{selectedProblem.title}</PageHeading>
                 <UiBadge tone="neutral">{selectedProblem.difficulty}</UiBadge>
                 <UiBadge tone="neutral">{selectedProblem.category || "未分类"}</UiBadge>
                 <ProblemTypeBadge type={selectedProblemType} />
@@ -296,6 +307,9 @@ export async function StaffExamPracticePage({
                   />
                 </div>
               </div>
+              {selectedProblemType === "programming" && selectedLatest && (
+                <StaffPracticeSubmission submission={selectedLatest} href={`${basePath}/submissions/${selectedLatest.id}`} />
+              )}
               <ProblemSection headingLevel={3} title="题目描述" value={selectedProblem.description} />
               {selectedProblemType === "objective" ? (
                 <ObjectiveProblemContent
@@ -343,30 +357,11 @@ export async function StaffExamPracticePage({
               </aside>
             ) : (
               <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:self-start">
-                {selectedLatest ? (
+                {selectedProblemType === "objective" && selectedLatest ? (
                   <section className="surface p-5">
                     <h2 className="text-lg font-black">本题最新一次练习提交</h2>
                     <div className="mt-3 grid gap-2 text-sm font-semibold text-ink-700">
-                      {selectedProblemType === "objective" ? (
-                        <span>
-                          答对 {selectedLatest.passedCount}/{selectedLatest.totalCount} 小题
-                        </span>
-                      ) : (
-                        <>
-                          <StatusBadge status={selectedLatest.status} />
-                          <span>
-                            {selectedLatest.passedCount}/{selectedLatest.totalCount} 测试点
-                          </span>
-                          <span>{formatRuntime(selectedLatest.runtimeMs)}</span>
-                          <span>{formatDate(selectedLatest.createdAt)}</span>
-                          <Link
-                            className="btn btn-secondary mt-2 w-full"
-                            href={`${basePath}/submissions/${selectedLatest.id}`}
-                          >
-                            查看提交详情
-                          </Link>
-                        </>
-                      )}
+                      <span>答对 {selectedLatest.passedCount}/{selectedLatest.totalCount} 小题</span>
                     </div>
                   </section>
                 ) : null}

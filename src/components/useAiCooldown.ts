@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 
 const change = "oj:programming-ai-cooldown";
 
-export function useAiCooldown(studentId?: number) {
-  const key = studentId ? "oj-ai-cooldown:student-" + studentId + ":programming" : null;
+export function useAiCooldown(accountId: number | undefined, audience: "student" | "staff") {
+  const key = accountId ? `oj-ai-cooldown:${audience}-${accountId}:programming` : null;
   const [until, setUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
 

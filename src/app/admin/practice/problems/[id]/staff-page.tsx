@@ -22,7 +22,7 @@ import {
   StaffObjectiveAnswerVisibilityProvider,
 } from "@/components/StaffObjectiveAnswerVisibility";
 import { StatusBadge } from "@/components/StatusBadge";
-import { formatDate, formatRuntime } from "@/lib/format";
+import { StaffPracticeSubmission } from "@/components/StaffPracticeSubmission";
 import { getAiCooldownSeconds } from "@/lib/aiRuntimeSettings";
 import { getDisplaySamples } from "@/lib/problemSamples";
 import {
@@ -123,7 +123,9 @@ export async function StaffPracticeProblemPage({
 
   return (
     <>
-      <Link className="academy-text-link mb-4 inline-flex" href={returnHref}>返回题库</Link>
+      {!staffProgrammingAiEnabled && (
+        <Link className="academy-text-link mb-4 inline-flex" href={returnHref}>返回题库</Link>
+      )}
       <StaffObjectiveAnswerVisibilityProvider
         key={`staff-objective-answers-${problem.id}`}
       >
@@ -131,10 +133,15 @@ export async function StaffPracticeProblemPage({
           canForceRegenerate
           problemId={problem.id}
         >
-          <ProblemWorkspace accountId={user.id} role={user.role} problemId={problem.id}>
+          <ProblemWorkspace
+            accountId={user.id} role={user.role} problemId={problem.id}
+            assistant={staffProgrammingAiEnabled
+              ? { title: problem.title, returnTo: returnHref, returnLabel: "返回题库" }
+              : undefined}
+          >
           <article className="surface min-w-0 p-5 md:p-6">
             <div className="flex flex-wrap items-center gap-3">
-              <PageHeading kind="problem">{problem.title}</PageHeading>
+              <PageHeading kind="problem" className="break-words">{problem.title}</PageHeading>
               <UiBadge tone="neutral">{problem.difficulty}</UiBadge>
               <UiBadge tone="neutral">{problem.category}</UiBadge>
               <ProblemTypeBadge type={problemType} />
@@ -164,6 +171,9 @@ export async function StaffPracticeProblemPage({
                 />
               </div>
             </div>
+            {problemType === "programming" && latestSubmission && (
+              <StaffPracticeSubmission submission={latestSubmission} href={`${basePath}/submissions/${latestSubmission.id}`} />
+            )}
             <ProblemSection title="题目描述" value={problem.description} />
             {problemType === "objective" ? (
               <ObjectiveProblemContent
@@ -210,29 +220,11 @@ export async function StaffPracticeProblemPage({
             </aside>
           ) : (
             <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:self-start">
-              {latestSubmission ? (
+              {problemType === "objective" && latestSubmission ? (
                 <section className="surface p-5">
                   <h2 className="text-lg font-black">最近一次提交</h2>
                   <div className="mt-3 grid gap-2 text-sm font-semibold text-ink-700">
-                    {problemType === "objective" ? (
-                      <span>
-                        答对 {latestSubmission.passedCount}/{latestSubmission.totalCount} 小题
-                      </span>
-                    ) : (
-                      <>
-                        <StatusBadge status={latestSubmission.status} />
-                        <span>
-                          {latestSubmission.passedCount}/{latestSubmission.totalCount} 测试点
-                        </span>
-                        <span>{formatRuntime(latestSubmission.runtimeMs)}</span>
-                        <span>{formatDate(latestSubmission.createdAt)}</span>
-                        {latestSubmission.errorMessage ? (
-                          <pre className="mt-2 max-h-44 overflow-auto border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
-                            {latestSubmission.errorMessage}
-                          </pre>
-                        ) : null}
-                      </>
-                    )}
+                    <span>答对 {latestSubmission.passedCount}/{latestSubmission.totalCount} 小题</span>
                   </div>
                 </section>
               ) : null}
