@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as staffPost } from "@/app/api/admin/problems/[id]/programming-assist/route";
+import { AI_CHAT_QUICK_PROMPTS } from "@/lib/aiChat";
 import { clearAiAssistAdviceCache } from "@/lib/aiAssistCache";
 import { clearAiAssistCooldowns } from "@/lib/aiAssistRateLimit";
 import { requestAiAdvice as requestDeepSeekAdvice } from "@/lib/aiAssist";
@@ -14,7 +16,6 @@ import {
 } from "@/lib/aiUsageAudit";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { handleProblemAssist } from "@/lib/problemAiAssistRoute";
 import { POST } from "./route";
 
 vi.mock("@/lib/auth", () => ({
@@ -76,11 +77,13 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: vi.fn(
         async ({ where }: { where: { key: string } }) => ({
           value:
-            where.key === "aiProgrammingStudentCooldownSeconds"
-              ? "7"
-              : where.key.endsWith("Prompt")
-                ? "使用管理员设置的教学语气。"
-              : "true",
+            where.key === "defaultCppTemplate"
+              ? "int main() {}"
+              : where.key === "aiProgrammingStudentCooldownSeconds"
+                ? "7"
+                : where.key.endsWith("Prompt")
+                  ? "使用管理员设置的教学语气。"
+                  : "true",
         }),
       ),
     },
@@ -126,24 +129,80 @@ describe("POST /api/ai/problem-assist", () => {
     });
   });
 
-  it("allows staff practice assistance without reading student permissions", async () => {
+  it.each([
+    {
+      input: { mode: "overview", reread: true, code: "PRIVATE_DRAFT",
+        history: [{ role: "user", content: "PRIVATE_HISTORY" }] },
+      guide: { draft: "empty", repeat: true },
+    },
+    {
+      input: { mode: "next_step", code: "int main() {}" },
+      guide: { draft: "empty", repeat: false },
+    },
+    {
+      input: { mode: "next_step", code: "int answer;", history: [
+        { role: "user", content: AI_CHAT_QUICK_PROMPTS.next_step },
+        { role: "assistant", content: "再看看输入。" },
+      ] },
+      guide: { draft: "submitted", status: "Compile Error", repeat: true },
+    },
+    {
+      input: { mode: "code_review", code: "\nint current;" },
+      guide: { draft: "edited", repeat: false, status: undefined },
+    },
+  ])("shares student practice guidance for $input.mode ($guide.draft) in all staff workspaces", async ({ input, guide }) => {
+    const body = { problemId: 10, ...input };
+    expect((await POST(request(body) as never)).status).toBe(200);
+    const advice = vi.mocked(requestDeepSeekAdvice);
+    const [prompt, , , , coach] = advice.mock.calls[0];
+    expect(coach?.guide).toMatchObject({ approach: "plain", ...guide });
+    expect(prompt).not.toMatch(/PRIVATE_DRAFT|PRIVATE_HISTORY/);
+    if (guide.draft !== "submitted") expect(prompt).not.toContain("第 3 行缺少右括号");
+
+    for (const role of ["teacher", "admin"] as const) {
+      const id = role === "teacher" ? 12 : 13;
+      for (const examId of [null, 5]) {
+        // Force a fresh model request so an overview cache hit cannot mask a difference.
+        clearAiAssistAdviceCache();
+        clearAiAssistCooldowns();
+        vi.clearAllMocks();
+        vi.mocked(requireApiUser).mockResolvedValueOnce({ user: { id, username: role, role }, response: null });
+        if (examId) vi.mocked(prisma.exam.findUnique).mockResolvedValueOnce({
+          createdById: 12, title: "草稿考试", aiEnabled: false, status: "draft", problems: [{ id: 1 }],
+        } as never);
+        const response = await staffPost(request({ ...body, examId }) as never, {
+          params: Promise.resolve({ id: "10" }),
+        });
+        expect(response.status).toBe(200);
+        expect(advice.mock.calls[0][0]).toBe(prompt);
+        expect(advice.mock.calls[0][4]).toEqual(coach);
+        expect(prisma.studentProfile.findUnique).not.toHaveBeenCalled();
+        expect(prisma.studentLearningStage.findFirst).not.toHaveBeenCalled();
+        expect(prisma.examRecord.findMany).not.toHaveBeenCalled();
+        expect(createPendingAiUsageTurn).toHaveBeenCalledWith(expect.objectContaining({
+          studentId: id, examId, scope: examId ? "exam" : "practice", mode: input.mode,
+        }));
+        if (input.mode === "overview") {
+          expect(prisma.submission.findFirst).not.toHaveBeenCalled();
+        } else {
+          expect(prisma.submission.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            where: { userId: id, problemId: 10, submissionType: "practice", examId: null },
+          }));
+        }
+      }
+    }
+  });
+
+  it("blocks a teacher from requesting guidance for another teacher's exam", async () => {
     vi.mocked(requireApiUser).mockResolvedValueOnce({
-      user: { id: 12, username: "teacher", role: "teacher" },
-      response: null,
+      user: { id: 12, username: "teacher", role: "teacher" }, response: null,
     });
-
-    const response = await handleProblemAssist(
-      request({ problemId: 10, mode: "overview", code: "" }) as never,
-      { audience: "staff", requiredProblemId: 10 },
-    );
-    const body = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(body.advice).toContain("边界");
-    expect(prisma.studentProfile.findUnique).not.toHaveBeenCalled();
-    expect(createPendingAiUsageTurn).toHaveBeenCalledWith(
-      expect.objectContaining({ studentId: 12 }),
-    );
+    vi.mocked(prisma.exam.findUnique).mockResolvedValueOnce({ createdById: 13, problems: [{ id: 1 }] } as never);
+    const response = await staffPost(request({ problemId: 10, examId: 5, mode: "code_review" }) as never,
+      { params: Promise.resolve({ id: "10" }) });
+    expect(response.status).toBe(404);
+    expect(prisma.submission.findFirst).not.toHaveBeenCalled();
+    expect(requestDeepSeekAdvice).not.toHaveBeenCalled();
   });
 
   it("returns AI advice when practice AI is enabled", async () => {
@@ -736,7 +795,7 @@ describe("POST /api/ai/problem-assist", () => {
     expect(requestDeepSeekAdvice).not.toHaveBeenCalled();
   });
 
-  it("allows personalized code help during an AI-enabled active exam", async () => {
+  it.each([5, undefined])("keeps active student exams out of practice guidance with examId %s", async (examId) => {
     vi.mocked(prisma.examRecord.findMany).mockResolvedValueOnce([
       {
         examId: 5,
@@ -754,13 +813,15 @@ describe("POST /api/ai/problem-assist", () => {
     const response = await POST(
       request({
         code: "int answer;",
-        examId: 5,
+        examId,
         problemId: 10,
         mode: "next_step",
       }) as never,
     );
 
     expect(response.status).toBe(200);
+    expect(vi.mocked(requestDeepSeekAdvice).mock.calls[0][4]).toBeUndefined();
+    expect(prisma.studentLearningStage.findFirst).not.toHaveBeenCalled();
     expect(prisma.submission.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({

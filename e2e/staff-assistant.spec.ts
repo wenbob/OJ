@@ -50,13 +50,18 @@ async function capture(page: Page, name: string) {
 for (const role of ["teacher", "admin"] as const) {
   test(`${role} shares the split assistant in the library and exam practice without mixing drafts or chats`, async ({ page }) => {
     const userId = role === "teacher" ? 3 : 1;
-    const calls: { code: string; mode: string; problemId: number; examId?: number }[] = [];
+    const calls: {
+      code?: string; mode: string; problemId: number; examId?: number; reread?: boolean; history: unknown[];
+    }[] = [];
     const requests: string[] = [];
     await page.route("**/api/**/programming-assist", async route => {
       const body = route.request().postDataJSON();
       requests.push(new URL(route.request().url()).pathname);
       calls.push(body);
-      await route.fulfill({ json: { advice: body.examId ? "考试练习里的提示。" : "日常练习里的提示。",
+      const advice = body.mode === "code_review"
+        ? (body.examId ? "考试练习里的提示。" : "日常练习里的提示。")
+        : `读题或提示第 ${calls.length} 次。`;
+      await route.fulfill({ json: { advice,
         requestId: body.requestId, conversationId: body.conversationId, remainingCooldownSeconds: 0 } });
     });
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -86,12 +91,26 @@ for (const role of ["teacher", "admin"] as const) {
       await expect(panel.getByRole("button")).toHaveText(actions);
       await expect(page.locator(".ws-grid > article")).toBeHidden();
       await expect(page.getByText("日常练习里的提示。")).toHaveCount(0);
-      expect(calls).toHaveLength(inExam ? 1 : 0);
+      const start = inExam ? 5 : 0;
+      expect(calls).toHaveLength(start);
+      for (const action of [actions[0], actions[0], actions[1], actions[1]]) {
+        const number = calls.length + 1;
+        await button(page, action).click();
+        await expect(page.getByText(`读题或提示第 ${number} 次。`)).toBeVisible();
+      }
       await button(page, actions[2]).click();
       await expect(page.getByText(inExam ? "考试练习里的提示。" : "日常练习里的提示。")).toBeVisible();
-      expect(requests.at(-1)).toBe("/api/admin/problems/101/programming-assist");
-      expect(calls.at(-1)?.examId).toBe(inExam ? examId : undefined);
-      expect(calls.at(-1)).toMatchObject({ mode: "code_review", problemId: 101, code: inExam ? examDraft : draft });
+      const turns = calls.slice(start);
+      expect(turns.map(turn => turn.mode)).toEqual(["overview", "overview", "next_step", "next_step", "code_review"]);
+      expect(requests.slice(start)).toEqual(Array(5).fill("/api/admin/problems/101/programming-assist"));
+      for (const turn of turns) {
+        expect(turn.problemId).toBe(101);
+        expect(turn.examId).toBe(inExam ? examId : undefined);
+        expect(turn.code).toBe(turn.mode === "overview" ? undefined : inExam ? examDraft : draft);
+      }
+      expect(turns[0].reread).toBeUndefined();
+      expect(turns[1].reread).toBe(true);
+      expect(turns.map(turn => turn.history.length)).toEqual([0, 0, 4, 6, 8]);
       expect(await editor.boundingBox()).toEqual(before);
       await capture(page, role + (inExam ? "-exam-ai" : "-daily-ai"));
       await button(page, "专注模式").click();
@@ -123,7 +142,7 @@ for (const role of ["teacher", "admin"] as const) {
     await page.goto(daily);
     await button(page, "AI 学习助手").click();
     await expect(page.getByText("日常练习里的提示。")).toBeVisible();
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(10);
   });
 }
 

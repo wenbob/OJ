@@ -118,6 +118,7 @@ Next.js App Router + Prisma + SQLite 的 C++ 在线 OJ。生产目录 `/www/oj`�
 
 ## 共享界面约束
 
+- 学生、老师和管理员共用的模块应复用界面、交互和服务端逻辑。改动时逐一核对所有适用入口并做跨角色回归，保留各端权限、数据隔离与正式考试规则。编程 AI 的三个按钮统一覆盖学生日常与专项练习，以及老师、管理员的日常刷题和考试练习。
 - 三端常规页面复用 `PageHeading`、`UiIcon`、`FilterLink` / `FilterButton`、`UiBadge`、`ProblemContentSection` 和 `AcademyEmptyState`；日常题库共用 `ProblemListTable`。展示组件不接管角色鉴权、查询或统计，组件入口与尺寸规范见 [三端 UI 统一说明](docs/ui-unification-2026-10-02.md)。
 - 编程反馈三端共用 `OutputComparison` 与 `ProgrammingSubmissionResult`：公开样例对比保持标准输出原样，只标红程序输出的差异，复制保留原文；提交卡片显示“通过了 / 未通过”及简短原因。详细信息沿用原提交详情与服务端权限，客观题逐题反馈保持独立；行为与验证见 [编程反馈说明](docs/programming-feedback-2026-10-07.md)。
 - 日常题库、错题本、专项题单和后台考试练习的题目主体使用原生链接扩大点击区域，保留 Enter、Ctrl 点击、新标签页与角色/复盘/任务上下文；有独立控件时使用 `ProblemEntryLink` 与 `.problem-entry`，禁止嵌套链接或用整行 `onClick` 劫持提交记录、复选、拖拽、编辑等操作。

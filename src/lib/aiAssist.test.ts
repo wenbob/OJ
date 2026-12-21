@@ -100,6 +100,21 @@ describe("AI assist prompts", () => {
     expect(sanitizeAiAssistResponse("第 2 行有问题。", { ...check, guide: { ...check.guide, draft: "empty" } })).toBe("");
   });
 
+  it("reserves line-specific feedback for code review in guided practice", () => {
+    const hint = {
+      mode: "next_step", code: "int count = 0;\nif (weight >= limit) count++;",
+      guide: { approach: "plain", draft: "edited", repeat: false },
+    } as const;
+    const prompt = buildAiAssistPrompt({ ...hint, problem: context });
+    expect(prompt).toContain(hint.code);
+    expect(prompt).not.toContain("2: if");
+    const answer = "你看第2行，刚好和规定一样重的书包会被算进去吗？";
+    expect(sanitizeAiAssistResponse(answer, hint)).toBe("");
+    expect(sanitizeAiAssistResponse(answer, { ...hint, mode: "code_review" })).toBe(answer);
+    const question = "刚好和规定一样重的书包会被算进去吗？";
+    expect(sanitizeAiAssistResponse(question, hint)).toBe(question);
+  });
+
   it("handles a blank template and a passed draft without inventing a defect", () => {
     const guide = { approach: "beginner", draft: "empty", repeat: false } as const;
     const start = buildAiAssistPrompt({ mode: "code_review", problem: context, guide });

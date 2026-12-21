@@ -780,8 +780,10 @@ export async function handleProblemAssist(
     examTitle = exam.title;
   }
 
-  // Use the effective exam scope, even when a client omitted examId.
-  const practice = options.audience === "student" && examId === null && mode !== "question";
+  // Staff exam practice keeps its exam context, but uses practice submissions
+  // and guidance. Only a student's server-resolved exam is a formal exam.
+  const practice = options.audience === "staff" || examId === null;
+  const guidedAction = practice && mode !== "question";
   const userContent = mode === "question" ? question : AI_CHAT_QUICK_PROMPTS[mode];
   const promptHistory = mode === "overview" ? [] : parsedHistory.history;
   const promptCode = mode === "overview" ? "" : code;
@@ -792,13 +794,13 @@ export async function handleProblemAssist(
           where: {
             userId: auth.user.id,
             problemId,
-            ...(options.audience === "staff" || examId === null
+            ...(practice
               ? { submissionType: "practice", examId: null }
               : { examId, submissionType: "exam" }),
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           select: {
-            code: practice,
+            code: guidedAction,
             errorMessage: true,
             passedCount: true,
             status: true,
@@ -808,7 +810,7 @@ export async function handleProblemAssist(
   // Only compare the two versions locally. Do not send a previous submission,
   // its error, or its pass/fail status with a different draft.
   const normalizeLines = (value: string) => value.replace(/\r\n?/g, "\n");
-  const sameDraft = latestSubmissionRecord && (!practice ||
+  const sameDraft = latestSubmissionRecord && (!guidedAction ||
     (typeof latestSubmissionRecord.code === "string" &&
      normalizeLines(latestSubmissionRecord.code) === normalizeLines(promptCode)));
   const latestSubmission = sameDraft && latestSubmissionRecord
@@ -820,9 +822,11 @@ export async function handleProblemAssist(
       })
     : null;
   let guide: PracticeGuide | undefined;
-  if (practice) {
+  if (guidedAction) {
     const [approach, template] = await Promise.all([
-      getPracticeApproach(auth.user.id).catch(() => "plain" as const),
+      options.audience === "student"
+        ? getPracticeApproach(auth.user.id).catch(() => "plain" as const)
+        : "plain" as const,
       mode === "overview" ? "" : getDefaultCppTemplate(),
     ]);
     const empty = !promptCode.trim() || normalizeLines(promptCode).trim() === normalizeLines(template).trim();
