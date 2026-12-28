@@ -36,12 +36,12 @@ export function ProgrammingSubmissionResult({
   return (
     <div
       aria-atomic="true"
-      className={`mt-4 flex items-start justify-between gap-3 rounded-lg border p-3 ${tone}`}
+      className={`programming-summary mt-4 flex items-start justify-between gap-3 rounded-lg border p-3 ${tone}`}
       data-testid="programming-submission-summary"
       role="status"
     >
       <div className="flex min-w-0 items-start gap-2.5">
-        <Icon aria-hidden="true" className="mt-0.5 shrink-0" size={22} />
+        <Icon aria-hidden="true" className={`mt-0.5 shrink-0${accepted ? " ws-check" : ""}`} size={22} />
         <div className="min-w-0">
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <strong className="text-base font-bold">{title}</strong>

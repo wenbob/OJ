@@ -3,8 +3,12 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
-export function AnnouncementModal({ title, children }: { title: string; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
+export function AnnouncementModal({ title, children, actions }: {
+  title: string;
+  children: React.ReactNode;
+  actions: React.ReactNode;
+}) {
+  const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const shell = document.querySelector<HTMLElement>("[data-app-shell-root]");
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -38,14 +42,17 @@ export function AnnouncementModal({ title, children }: { title: string; children
       if (previous?.isConnected) previous.focus();
     };
   }, []);
-  return createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-950/60 p-3 sm:p-6">
+  return createPortal(<div className="dialog-shade z-[100]">
     <section ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
-      className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden border border-ink-950/15 bg-[#fffaf1] shadow-2xl">
+      className="dialog-sheet flex max-w-2xl flex-col overflow-hidden">
       <div className="h-1.5 shrink-0 bg-clay" />
-      <header className="shrink-0 border-b border-ink-950/10 px-5 py-4">
-        <p className="arena-kicker">平台公告</p><h2 className="mt-2 break-words text-xl font-black">{title}</h2>
-      </header>
-      {children}
+      <div className="dialog-scroll min-h-0 overflow-y-auto" tabIndex={0}>
+        <header className="border-b border-ink-950/10 px-5 py-4">
+          <p className="arena-kicker">平台公告</p><h2 className="mt-2 break-words text-xl font-black">{title}</h2>
+        </header>
+        <div className="p-5">{children}</div>
+      </div>
+      <footer className="shrink-0 border-t border-ink-950/10 p-4">{actions}</footer>
     </section>
   </div>, document.body);
 }

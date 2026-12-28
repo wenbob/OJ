@@ -1,13 +1,8 @@
 // Shared server page for administrator and teacher shells.
-import { PageHeading } from "@/components/PageHeading";
+import { InitialContent } from "@/components/InitialContent";
+import { ProblemLibraryHeader } from "@/components/ProblemLibraryHeader";
 import { AcademyEmptyState } from "@/components/AcademyEmptyState";
 import { ProblemListTable } from "@/components/ProblemListTable";
-import { ProblemLibraryFilters } from "@/components/ProblemLibraryFilters";
-import { FilterLink as CategoryLink } from "@/components/FilterChip";
-
-import { Code2, ListChecks } from "lucide-react";
-
-
 import { Pagination } from "@/components/Pagination";
 
 import { buildProblemListWhere, problemLibraryHref, readProblemListFilters } from "@/lib/problemListFilters";
@@ -35,17 +30,17 @@ type PageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export async function StaffPracticePage({
-  role,
-  searchParams,
-}: PageProps & { role: StaffRole }) {
+export function StaffPracticePage(props: PageProps & { role: StaffRole }) {
+  return <InitialContent kind="library"><ProblemsContent {...props} /></InitialContent>;
+}
+
+async function ProblemsContent({ role, searchParams }: PageProps & { role: StaffRole }) {
   const user = await requireStaffPageUser(role);
   const basePath = getStaffBasePath(role);
   const query = await searchParams;
   const parsedFilters = readProblemListFilters(query);
   const problemType = parsedFilters.problemType ?? "programming";
   const filters = { ...parsedFilters, problemType };
-  const normalizedCategory = filters.category;
   const libraryPath = `${basePath}/practice` as const;
   const { page, pageSize, skip } = readPaginationFromObject(
     query,
@@ -101,42 +96,18 @@ export async function StaffPracticePage({
 
   return (
     <>
-      <section className="surface overflow-hidden">
-        <div className="border-b border-ink-950/10 p-5">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="arena-kicker">
-                {role === "admin" ? "Admin Practice" : "Teacher Practice"}
-              </p>
-              <PageHeading kind="practice" className="mt-2">题目练习</PageHeading>
-              <p className="mt-2 text-sm font-semibold text-ink-600">
-                {role === "admin" ? "管理员" : "老师"}可以在这里用同一套 Judge 流程测试题目。
-              </p>
-            </div>
-            <p className="text-sm font-semibold text-ink-600">
-              共 {total} 道题 · 当前 {problems.length} 道
-            </p>
-          </div>
-          <div className="mt-5 flex flex-wrap gap-2">
-            <CategoryLink
-              active={problemType === "programming"}
-              href={problemLibraryHref({ ...filters, problemType: "programming", category: "", difficulty: "" }, { basePath: libraryPath, pageSize })}
-            >
-              <Code2 aria-hidden="true" size={16} />编程题
-            </CategoryLink>
-            <CategoryLink
-              active={problemType === "objective"}
-              href={problemLibraryHref({ ...filters, problemType: "objective", category: "", difficulty: "" }, { basePath: libraryPath, pageSize })}
-            >
-              <ListChecks aria-hidden="true" size={16} />选择判断题
-            </CategoryLink>
-          </div>
-          <ProblemLibraryFilters key={currentHref} basePath={libraryPath} filters={filters} difficulties={allDifficulties.map((item) => item.difficulty).filter(Boolean)} pageSize={pageSize} />
-          <div className="mt-5 flex flex-wrap gap-2">
-            <CategoryLink active={!normalizedCategory} href={problemLibraryHref({ ...filters, category: "" }, { basePath: libraryPath, pageSize })}>全部</CategoryLink>
-            {categories.map((category) => <CategoryLink active={normalizedCategory === category} href={problemLibraryHref({ ...filters, category }, { basePath: libraryPath, pageSize })} key={category}>{category}</CategoryLink>)}
-          </div>
-        </div>
+      <section className="surface collection-panel problem-library">
+        <ProblemLibraryHeader
+          title="题目练习"
+          basePath={libraryPath}
+          filters={filters}
+          pageSize={pageSize}
+          total={total}
+          visible={problems.length}
+          categories={categories}
+          difficulties={allDifficulties.map(item => item.difficulty).filter(Boolean)}
+          currentHref={currentHref}
+        />
         <ProblemListTable
           problems={problems}
           submissionCounts={submissionCounts}

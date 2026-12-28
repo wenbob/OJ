@@ -1,4 +1,5 @@
 // Shared server page for administrator and teacher shells.
+import { InitialContent } from "@/components/InitialContent";
 import { LeaderboardHero } from "@/components/LeaderboardHero";
 import { RankTierPath } from "@/components/RankTierPath";
 import { LeaderboardTable } from "@/components/LeaderboardTable";
@@ -9,7 +10,11 @@ import {
   type StaffRole,
 } from "@/lib/staffAccess";
 
-export async function StaffLeaderboardPage({ role }: { role: StaffRole }) {
+export function StaffLeaderboardPage(props: { role: StaffRole }) {
+  return <InitialContent kind="leaderboard"><LeaderboardContent {...props} /></InitialContent>;
+}
+
+async function LeaderboardContent({ role }: { role: StaffRole }) {
   await requireStaffPageUser(role);
   const settings = await getLadderSettingsForRender();
   const rankings = await getStudentRankings(undefined, settings.tiers);

@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { NavigationLink } from "@/components/NavigationLink";
 import { PageHeading } from "@/components/PageHeading";
@@ -54,8 +53,8 @@ export function TaskDeadline({ task }: { task: StudentTask }) {
 export function TaskLink({ task }: { task: StudentTask }) {
   const { href, action, detail, label } = describeTask(task);
   return (
-    <Link href={href}
-      className="grid min-w-0 gap-1.5 bg-[#fffdf7] px-4 py-3 transition-colors hover:bg-[#eef2f0] focus-visible:-outline-offset-2 sm:px-5">
+    <NavigationLink href={href} contentAs="div" contentClassName="!grid w-full min-w-0 gap-1.5"
+      className="block min-w-0 bg-[#fffdf7] px-4 py-3 transition-colors hover:bg-[#eef2f0] focus-visible:-outline-offset-2 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs font-semibold text-steel">
         <span>
           {label} · {task.pendingCount} 份
@@ -77,6 +76,6 @@ export function TaskLink({ task }: { task: StudentTask }) {
           <div className="academy-progress-value" style={{ width: `${task.completedCount / task.itemCount * 100}%` }} />
         </div>
       )}
-    </Link>
+    </NavigationLink>
   );
 }

@@ -1,331 +1,155 @@
 "use client";
 
-import { Eraser, FlaskConical, Play } from "lucide-react";
-import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
-import type {
-  RunCppCaseResult,
-  RunCppResult,
-  RunCppStatus,
-} from "@/lib/cppRun";
-import { formatRuntime } from "@/lib/format";
-import { WorkspaceActions, WorkspaceFeedback } from "./ProblemWorkspace";
-import { OutputComparison } from "@/components/OutputComparison";
+import { Eraser, LoaderCircle, Play } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import type { DisplaySample } from "@/lib/problemSamples";
+import { WorkspaceActions, WorkspaceResults } from "./ProblemWorkspace";
+import { ProgrammingFeedback, type SubmissionFeedback, type Trial } from "./ProgrammingFeedback";
+import { useJudgeCooldown } from "./useJudgeCooldown";
 
 type RunMode = "samples" | "custom";
 
-const runStatusLabel: Record<RunCppStatus, string> = {
-  sample_passed: "全部公开样例匹配",
-  sample_failed: "部分公开样例不匹配",
-  completed: "运行完成",
-  compile_error: "编译失败",
-  runtime_error: "运行时错误",
-  time_limit_exceeded: "运行超时",
-};
-
-function caseStatusLabel(status: RunCppCaseResult["status"]) {
-  if (status === "matched") return "匹配";
-  if (status === "mismatched") return "不匹配";
-  if (status === "runtime_error") return "运行时错误";
-  if (status === "time_limit_exceeded") return "运行超时";
-  return "运行完成";
-}
-
 export function ProblemRunPanel({
   children,
+  heading,
+  editor,
   code,
   disabled = false,
   disabledMessage,
   examId,
   problemId,
   sampleCount,
+  firstSample,
   submitPending,
+  submission,
 }: {
   children: ReactNode;
+  heading?: ReactNode;
+  editor?: ReactNode;
   code: string;
   disabled?: boolean;
   disabledMessage?: string;
   examId?: number;
   problemId: number;
   sampleCount: number;
+  firstSample?: DisplaySample;
   submitPending: boolean;
+  submission?: SubmissionFeedback;
 }) {
   const [mode, setMode] = useState<RunMode>("samples");
   const [customInput, setCustomInput] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState<RunCppResult | null>(null);
-  const [cooldownUntil, setCooldownUntil] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  const cooldownSeconds = Math.max(
-    0,
-    Math.ceil((cooldownUntil - now) / 1000),
-  );
-
-  useEffect(() => {
-    if (cooldownUntil <= Date.now()) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [cooldownUntil]);
+  const [trial, setTrial] = useState<Trial | null>(null);
+  const cooldown = useJudgeCooldown();
+  const pending = trial?.state === "pending";
+  const runDisabled = pending || submitPending || disabled || cooldown.seconds > 0;
+  const submitAttempt = submission?.attempt ?? 0;
 
   function switchMode(nextMode: RunMode) {
-    if (pending) return;
+    if (pending || nextMode === mode) return;
     setMode(nextMode);
-    setError("");
-    setResult(null);
+    setTrial(null);
   }
 
   async function runCode() {
-    if (disabled) {
-      setError(disabledMessage ?? "当前不能继续试运行");
-      return;
-    }
-    if (!code.trim()) {
-      setError("请先编写代码");
-      return;
-    }
-    if (mode === "samples" && sampleCount === 0) {
-      setError("该题暂无公开样例，请使用自定义输入");
-      return;
-    }
+    if (runDisabled) return;
+    const request = {
+      submitAttempt, code, input: mode === "custom" ? customInput : undefined,
+      sequence: (trial?.sequence ?? 0) + 1,
+    };
+    const fail = (error: string) => setTrial({ ...request, state: "error", error });
+    if (!code.trim()) return fail("请先编写代码");
+    if (mode === "samples" && sampleCount === 0) return fail("该题暂无公开样例，请使用自定义输入");
 
-    setPending(true);
-    setError("");
-    setResult(null);
-
+    setTrial({ ...request, state: "pending" });
     try {
       const response = await fetch(`/api/problems/${problemId}/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code,
-          ...(mode === "custom" ? { customInput } : {}),
-          examId,
-          mode,
-        }),
+        body: JSON.stringify({ code, customInput: request.input, examId, mode }),
       });
-      const data = await response.json().catch(() => ({}));
-
+      const data = await response.json().catch(() => null);
       if (!response.ok) {
-        const retryAfterSeconds = Number(data.retryAfterSeconds);
-        if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
-          const until = Date.now() + retryAfterSeconds * 1000;
-          setCooldownUntil(until);
-          setNow(Date.now());
-        }
-        setError(data.error ?? "试运行失败，请稍后再试");
-        return;
+        cooldown.start(data?.retryAfterSeconds ?? response.headers.get("Retry-After"));
+        return fail(data?.error || "试运行失败，请稍后再试");
       }
-
-      const nextCooldownSeconds = Number(data.cooldownSeconds);
-      if (Number.isFinite(nextCooldownSeconds) && nextCooldownSeconds > 0) {
-        const until = Date.now() + nextCooldownSeconds * 1000;
-        setCooldownUntil(until);
-        setNow(Date.now());
-      }
-      setResult(data.run as RunCppResult);
+      cooldown.start(data?.cooldownSeconds);
+      if (!data?.run || !Array.isArray(data.run.cases)) return fail("未收到完整的自测结果，请稍后再试");
+      setTrial({ ...request, state: "done", result: data.run });
     } catch {
-      setError("无法连接试运行服务，请稍后再试");
-    } finally {
-      setPending(false);
+      fail("无法连接试运行服务，请稍后再试");
     }
   }
 
-  const runDisabled =
-    pending || submitPending || disabled || cooldownSeconds > 0;
-
+  // A delayed run still controls its own cooldown, never a newer submission.
+  const currentTrial = trial?.submitAttempt === submitAttempt ? trial : null;
   return (
-    <div className="mt-4 ws-trial">
-      <section className="border border-steel/25 bg-[#f3f8fb] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-black uppercase tracking-[0.14em] text-steel">
-              Code Trial
-            </p>
-            <h3 className="mt-1 font-black text-ink-950">提交前先试一试</h3>
-          </div>
-          <div
-            aria-label="选择试运行方式"
-            className="grid grid-cols-2 border border-ink-950/10 bg-white"
-            role="tablist"
-          >
-            <button
-              aria-selected={mode === "samples"}
-              className={`px-3 py-2 text-sm font-black transition-colors ${
-                mode === "samples"
-                  ? "bg-ink-950 text-white"
-                  : "text-ink-700 hover:bg-stone-100"
-              }`}
-              disabled={pending}
-              onClick={() => switchMode("samples")}
-              role="tab"
-              type="button"
-            >
-              运行样例
-            </button>
-            <button
-              aria-selected={mode === "custom"}
-              className={`px-3 py-2 text-sm font-black transition-colors ${
-                mode === "custom"
-                  ? "bg-ink-950 text-white"
-                  : "text-ink-700 hover:bg-stone-100"
-              }`}
-              disabled={pending}
-              onClick={() => switchMode("custom")}
-              role="tab"
-              type="button"
-            >
-              自定义输入
-            </button>
-          </div>
+    <>
+      <div className="ws-code-head">
+        {heading}
+        <div aria-label="选择试运行方式" className="ws-modes" role="tablist" onKeyDown={event => {
+          if (pending || event.altKey || event.ctrlKey || event.metaKey) return;
+          let next: RunMode;
+          if (event.key === "Home") next = "samples";
+          else if (event.key === "End") next = "custom";
+          else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            next = mode === "samples" ? "custom" : "samples";
+          } else return;
+          event.preventDefault();
+          switchMode(next);
+          event.currentTarget.querySelectorAll("button")[next === "samples" ? 0 : 1].focus({ preventScroll: true });
+        }}>
+          <button type="button" role="tab" aria-selected={mode === "samples"}
+            tabIndex={mode === "samples" ? 0 : -1} disabled={pending} onClick={() => switchMode("samples")}>
+            运行样例
+          </button>
+          <button type="button" role="tab" aria-selected={mode === "custom"}
+            tabIndex={mode === "custom" ? 0 : -1} disabled={pending} onClick={() => switchMode("custom")}>
+            自定义输入
+          </button>
         </div>
-
-        {mode === "samples" ? (
-          sampleCount === 0 ? (
-            <p className="mt-4 border border-ink-950/10 bg-white/75 p-3 text-sm font-bold text-amber-800">
-              该题暂无公开样例，请切换到“自定义输入”。
-            </p>
-          ) : null
-        ) : (
-          <div className="mt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-sm font-black text-ink-800" htmlFor={`custom-input-${problemId}`}>
-                程序输入
-              </label>
-              <button
-                className="inline-flex items-center gap-1 text-xs font-black text-ink-600 hover:text-clay"
-                disabled={pending || customInput.length === 0}
-                onClick={() => setCustomInput("")}
-                type="button"
-              >
-                <Eraser size={14} />
-                清空输入
-              </button>
-            </div>
-            <textarea
-              className="mt-2 min-h-32 w-full resize-y border border-ink-950/15 bg-white p-3 font-mono text-sm leading-6 outline-none focus:border-steel"
-              id={`custom-input-${problemId}`}
-              maxLength={32 * 1024}
-              onChange={(event) => setCustomInput(event.target.value)}
-              placeholder="按题目的输入格式填写；不需要输入时可以留空。"
-              spellCheck={false}
-              value={customInput}
-            />
+      </div>
+      {editor}
+      {mode === "custom" && (
+        <div className="ws-custom">
+          <div className="flex items-center justify-between">
+            <label className="text-sm font-bold" htmlFor={`custom-input-${problemId}`}>程序输入</label>
+            <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-steel"
+              disabled={!customInput} onClick={() => setCustomInput("")}>
+              <Eraser size={14} />清空输入
+            </button>
           </div>
-        )}
-
-      </section>
+          <textarea
+            className="mt-1 block w-full resize-y rounded-md border border-ink-950/15 bg-white p-2 font-mono text-sm leading-5"
+            id={`custom-input-${problemId}`}
+            maxLength={32 * 1024}
+            rows={3}
+            onChange={event => setCustomInput(event.target.value)}
+            placeholder="按题目格式填写，无需输入时可留空。"
+            spellCheck={false}
+            value={customInput}
+          />
+        </div>
+      )}
       <WorkspaceActions>
-        <button
-          className="btn btn-secondary"
-          disabled={runDisabled || (mode === "samples" && sampleCount === 0)}
-          onClick={runCode}
-          type="button"
-        >
-          {pending ? <FlaskConical className="animate-pulse" size={16} /> : <Play size={16} />}
-          {pending
-            ? "正在等待评测资源、编译并运行"
-            : cooldownSeconds > 0
-              ? `${cooldownSeconds} 秒后可再次运行`
-              : mode === "samples"
-                ? "在线自测"
-                : "运行自定义输入"}
+        <button className="btn btn-secondary" aria-busy={pending}
+          disabled={runDisabled || (mode === "samples" && !sampleCount)} onClick={runCode} type="button">
+          {pending ? <LoaderCircle aria-hidden className="ws-busy" size={16} /> : <Play aria-hidden size={16} />}
+          {pending ? "自测中" : cooldown.seconds > 0 ? `${cooldown.seconds} 秒后可自测`
+            : mode === "samples" ? "在线自测" : "运行自定义输入"}
         </button>
         {children}
       </WorkspaceActions>
-      {(error || result) && <WorkspaceFeedback title={error ? "试运行未完成" : "运行结果"}>
-        {error ? (
-          <p
-            className="mt-3 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700"
-            role="alert"
-          >
-            {error}
-          </p>
-        ) : null}
-        {result ? (
-          <section
-            aria-live="polite"
-            className="mt-4 border border-ink-950/10 bg-white/75 p-4"
-            data-testid="problem-run-result"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-black text-ink-950">
-                {runStatusLabel[result.status]}
-              </h3>
-              <span className="text-xs font-black text-ink-600">
-                {formatRuntime(result.runtimeMs)}
-              </span>
-            </div>
-            {result.errorMessage ? (
-              <pre className="mt-3 max-h-44 overflow-auto whitespace-pre-wrap border border-rose-200 bg-rose-50 p-3 font-mono text-xs text-rose-700">
-                {result.errorMessage}
-              </pre>
-            ) : null}
-            <div className="mt-3 grid gap-3">
-              {result.cases.map((item) => {
-                const successfulSample = item.status === "matched";
-                return (
-                  <div
-                    className="min-w-0 border border-ink-950/10 bg-stone-50 p-3"
-                    key={item.caseIndex}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                      <span className="font-black text-ink-900">
-                        {item.expectedOutput !== undefined
-                          ? `样例 ${item.caseIndex}`
-                          : "自定义运行"}
-                      </span>
-                      <span
-                        className={`font-black ${
-                          item.status === "matched" || item.status === "completed"
-                            ? "text-emerald-700"
-                            : "text-rose-700"
-                        }`}
-                      >
-                        {caseStatusLabel(item.status)} · {formatRuntime(item.runtimeMs)}
-                      </span>
-                    </div>
-                    {!successfulSample ? (
-                      <div className="mt-3 grid min-w-0 gap-3">
-                        <OutputBlock title="输入" value={item.input} />
-                        {item.status === "mismatched" && item.expectedOutput !== undefined ? (
-                          <OutputComparison actual={item.actualOutput} caseIndex={item.caseIndex} expected={item.expectedOutput} />
-                        ) : (
-                          <>
-                            {item.expectedOutput !== undefined ? <OutputBlock title="标准输出" value={item.expectedOutput} /> : null}
-                            <OutputBlock title="程序输出" value={item.actualOutput} />
-                          </>
-                        )}
-                      </div>
-                    ) : null}
-                    {item.errorMessage && item.errorMessage !== result.errorMessage ? (
-                      <pre className="mt-3 whitespace-pre-wrap border border-rose-200 bg-rose-50 p-3 font-mono text-xs text-rose-700">
-                        {item.errorMessage}
-                      </pre>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            {result.status === "sample_passed" ? (
-              <p className="mt-3 text-xs font-bold text-amber-800">
-                公开样例已经匹配，但隐藏测试点仍需通过“提交代码”检查。
-              </p>
-            ) : null}
-          </section>
-        ) : null}
-      </WorkspaceFeedback>}
-    </div>
-  );
-}
-
-function OutputBlock({ title, value }: { title: string; value: string }) {
-  return (
-    <div className="min-w-0">
-      <p className="text-xs font-black text-ink-600">{title}</p>
-      <pre className="mt-1 max-h-36 min-w-0 overflow-auto whitespace-pre-wrap border border-ink-950/10 bg-white p-3 font-mono text-xs text-ink-800 [overflow-wrap:anywhere]">
-        {value.length > 0 ? value : "（无内容）"}
-      </pre>
-    </div>
+      <WorkspaceResults>
+        <ProgrammingFeedback
+          code={code}
+          customInput={mode === "custom" ? customInput : undefined}
+          disabledMessage={disabled ? disabledMessage : undefined}
+          firstSample={firstSample}
+          sampleCount={sampleCount}
+          submission={submission}
+          trial={currentTrial}
+        />
+      </WorkspaceResults>
+    </>
   );
 }

@@ -1,9 +1,10 @@
 // Shared server page for administrator and teacher shells.
-import { PageHeading } from "@/components/PageHeading";
+import { InitialContent } from "@/components/InitialContent";
+import { CollectionHeading } from "@/components/CollectionHeading";
 import { FilterLink } from "@/components/FilterChip";
 import { Pagination } from "@/components/Pagination";
 import { readPaginationFromObject, buildPaginationMeta } from "@/lib/pagination";
-import Link from "next/link";
+import { NavigationLink } from "@/components/NavigationLink";
 import { Plus } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { audienceSummary } from "@/lib/examAudience";
@@ -18,7 +19,11 @@ import { ExamListClient } from "./exam-list-client";
 
 type PageProps = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
-export async function StaffExamsPage({ role, searchParams }: { role: StaffRole } & PageProps) {
+export function StaffExamsPage(props: { role: StaffRole } & PageProps) {
+  return <InitialContent kind="exams"><ExamsContent {...props} /></InitialContent>;
+}
+
+async function ExamsContent({ role, searchParams }: { role: StaffRole } & PageProps) {
   const user = await requireStaffPageUser(role);
   const basePath = getStaffBasePath(role);
   const query = await searchParams;
@@ -53,25 +58,15 @@ export async function StaffExamsPage({ role, searchParams }: { role: StaffRole }
 
   return (
     <>
-      <section className="surface overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-950/10 p-5">
-          <div>
-            <p className="arena-kicker">
-              {role === "admin" ? "Exam Admin" : "My Exams"}
-            </p>
-            <PageHeading kind="exam" className="mt-2">
-              {role === "admin" ? "模拟考试管理" : "我的考试"}
-            </PageHeading>
-          </div>
-          <Link className="btn btn-primary" href={`${basePath}/exams/new`}>
-            <Plus size={16} />
-            新建考试
-          </Link>
-        </div>
-        <nav aria-label="考试列表筛选" className="flex flex-wrap gap-2 border-b border-ink-950/10 px-5 py-4">
+      <section className="surface collection-panel exam-collection">
+        <CollectionHeading kind="exam" title={role === "admin" ? "模拟考试管理" : "我的考试"}
+          meta={`共 ${total} 场`} label="考试列表筛选"
+          action={<NavigationLink className="btn btn-primary" href={`${basePath}/exams/new`}>
+            <Plus aria-hidden size={16} />新建考试
+          </NavigationLink>}>
           <FilterLink active={!archived} href={`${basePath}/exams`} pendingLabel="正在加载考试">未归档</FilterLink>
           <FilterLink active={archived} href={`${basePath}/exams?view=archived`} pendingLabel="正在加载归档考试">已归档</FilterLink>
-        </nav>
+        </CollectionHeading>
         <ExamListClient basePath={basePath} exams={clientExams} archived={archived} />
         <Pagination basePath={`${basePath}/exams`} {...buildPaginationMeta({ page, pageSize, total })} searchParams={archived ? { view: "archived" } : {}} />
       </section>

@@ -1,0 +1,77 @@
+/* A quieter workbench with the same blue and paper surfaces as today's
+   student activity. Breakpoints follow the area left by the sidebar. */
+.staff-home { min-width: 0; container: dashboard / inline-size; }
+.home-title, .overview-caption { display: flex; align-items: center; gap: 12px; }
+.home-title { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
+.home-title .btn { min-height: 39px; font-size: 14px; padding: 8px 12px; }
+.staff-home .academy-notice { overflow-wrap: anywhere; padding: 10px 14px; margin-bottom: 14px; }
+.staff-overview {
+  display: grid;
+  grid-template-columns: minmax(254px, 1fr) 2fr;
+  align-items: center;
+  gap: 18px;
+  border-radius: var(--arena-radius);
+  padding: 15px 24px 15px 12px;
+  background: linear-gradient(110deg, #e7eff2, #f3f7f6);
+  border: 1px solid #c5d6dc;
+  color: #26465b;
+}
+.overview-caption .academy-illustration { width: 98px; height: 98px; }
+.overview-caption p { margin-top: 6px; color: #516978; font-size: 13px; }
+.staff-overview dl { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+.staff-overview dl > div { display: grid; gap: 4px; padding-inline: 8px; text-align: center; border-left: 1px solid #35576b26; }
+.staff-overview dt { font-size: 14px; color: #476274; }
+.staff-overview dd { font-size: clamp(23px, 2.6cqi, 30px); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.staff-links { margin-top: 26px; }
+.staff-cards, .staff-history { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
+.staff-entry {
+  display: flex;
+  padding: 20px 18px;
+  transition: border-color 170ms, box-shadow 170ms, background-color 170ms;
+}
+.staff-entry-content { width: 100%; display: flex; gap: 14px; align-items: center; }
+.staff-entry .academy-staff-entry-icon { flex: none; color: #426780; border: 0; background: #edf3f6; border-radius: 11px; }
+.staff-entry-copy { min-width: 0; flex: 1; }
+.staff-entry-copy h3 { font-size: 16px; line-height: 1.4; }
+.staff-entry-copy p { margin-top: 5px; font-size: 13px; color: #5c675f; line-height: 1.55; }
+.staff-entry-arrow { flex: none; color: #67808b; transition: transform 170ms var(--ease-out-quart); }
+.staff-history .staff-entry { padding-block: 15px; }
+.staff-history .staff-entry strong { color: #375d73; font-size: 20px; }
+.staff-entry:focus-visible { border-color: var(--control-focus); }
+.staff-entry:active { background: #edf2f2; }
+@media (hover: hover) and (pointer: fine) {
+  .staff-entry:hover { border-color: #b3c6ce; box-shadow: var(--control-raised); }
+  .staff-entry:hover .staff-entry-arrow { transform: translateX(2px); color: #365d77; }
+  .staff-entry:hover .academy-staff-entry-icon { background: #dfecef; }
+}
+@container dashboard (min-width: 571px) and (max-width: 1029px) {
+  .staff-links[data-role=teacher] .staff-entry:first-child { grid-column: 1 / -1; }
+}
+@container dashboard (min-width: 1030px) {
+  .staff-cards { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .staff-cards .staff-entry { grid-column: span 3; }
+  .staff-links[data-role=teacher] .staff-entry:nth-child(-n+3) { grid-column: span 4; }
+  .staff-cards .staff-entry-content { flex-wrap: wrap; }
+  .staff-cards .staff-entry-copy { order: 1; flex: 1 0 100%; }
+  .staff-cards .staff-entry-arrow { margin-left: auto; }
+}
+@container dashboard (max-width: 780px) {
+  .staff-overview { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px 14px 18px; }
+  .staff-overview dl > div:first-child { border: 0; }
+  .overview-caption .academy-illustration { width: 70px; height: 70px; }
+  .overview-caption p { margin-top: 2px; }
+  .staff-entry { padding: 15px; }
+  .staff-entry-content { gap: 10px; }
+}
+@container dashboard (max-width: 570px) {
+  .home-title .arena-heading { font-size: 21px; }
+  .staff-overview dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 0; }
+  .staff-overview dl > div:nth-child(odd) { border-left: none; }
+  .staff-overview dl > div { text-align: left; padding-inline: 18px; }
+  .staff-overview dt { font-size: 13px; }
+  .staff-links { margin-top: 20px; }
+  .staff-cards, .staff-history { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .staff-entry { padding: 13px; }
+  .staff-entry .academy-staff-entry-icon { width: 38px; height: 38px; }
+  .staff-entry-copy p { margin-top: 3px; }
+}

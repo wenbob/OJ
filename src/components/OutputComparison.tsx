@@ -1,15 +1,38 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { CopyCodeButton } from "@/components/CopyCodeButton";
 import { buildOutputDiff, type OutputHighlight } from "@/lib/outputDiff";
 
-export function OutputComparison({ actual, caseIndex, expected }: {
+export function OutputComparison({ actual, caseIndex, expected, revealDifference = false }: {
   actual: string;
   caseIndex: number;
   expected: string;
+  revealDifference?: boolean;
 }) {
   const diff = useMemo(() => buildOutputDiff(expected, actual), [expected, actual]);
+  const columns = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!revealDifference || !columns.current) return;
+    const [standard, program] = columns.current.querySelectorAll("pre");
+    const first = program?.querySelector("mark");
+    if (!first || !standard) return;
+    // Align the first changed line in the two previews. Never scroll the
+    // editor or the document, and leave the original text intact for copying.
+    const observer = new ResizeObserver(() => {
+      if (!program.clientHeight) return;
+      const lineHeight = parseFloat(getComputedStyle(program).lineHeight);
+      const top = program.scrollTop + first.getBoundingClientRect().top - program.getBoundingClientRect().top;
+      const line = Math.floor(top / lineHeight);
+      const context = Math.floor(program.clientHeight / (2 * lineHeight));
+      const offset = Math.max(0, (line - context) * lineHeight);
+      program.scrollTop = offset;
+      standard.scrollTop = offset;
+    });
+    observer.observe(program);
+    return () => observer.disconnect();
+  }, [diff, revealDifference]);
 
   return (
     <section
@@ -17,7 +40,7 @@ export function OutputComparison({ actual, caseIndex, expected }: {
       className="min-w-0"
       data-testid="sample-output-comparison"
     >
-      <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+      <div ref={columns} className="output-columns grid min-w-0 gap-3 lg:grid-cols-2">
         <OutputColumn raw={expected} side="expected" />
         <OutputColumn highlights={diff.actualHighlights} raw={actual} side="actual" />
       </div>
@@ -41,15 +64,15 @@ function OutputColumn({ highlights, raw, side }: {
 }) {
   const title = side === "expected" ? "标准输出" : "程序输出";
   return (
-    <div className="min-w-0">
-      <div className="mb-1 flex items-center justify-between gap-2">
+    <div className="output-column min-w-0">
+      <div className="output-heading mb-1 flex items-center justify-between gap-2">
         <p className="text-xs font-black text-ink-600">{title}</p>
         {raw.length > 0 ? (
           <CopyCodeButton
             ariaLabel={`复制${title}`}
             className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-steel hover:bg-steel/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-steel"
             code={raw}
-            idleLabel="复制"
+            idleLabel=""
           />
         ) : null}
       </div>

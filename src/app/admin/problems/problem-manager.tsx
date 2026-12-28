@@ -11,6 +11,7 @@ import {
   FileUp,
   GripVertical,
   ListOrdered,
+  LoaderCircle,
   Pencil,
   Save,
   Trash2,
@@ -110,7 +111,10 @@ export function ProblemManager({
     problems.length > 0 && problems.every((problem) => selectedIds.includes(problem.id));
   const currentFilters = { ...listFilters, category: selectedCategory, problemType: selectedProblemType };
   const hasExtraFilters = Boolean(listFilters.q || listFilters.difficulty || listFilters.completion !== "all");
-  const orderBlocked = hasExtraFilters || listLoading || Boolean(listError);
+  // Keep the previous result visible during filtering, but do not act on rows
+  // until the table and the selected filters refer to the same response.
+  const listUnavailable = listLoading || Boolean(listError);
+  const orderBlocked = hasExtraFilters || listUnavailable;
 
   function listHref(category = selectedCategory, page = pagination.page, problemType = selectedProblemType, sort = selectedSort, filters = listFilters) {
     return problemLibraryHref({ ...filters, category, problemType }, { basePath: "/admin/problems", page, pageSize: pagination.pageSize, sort });
@@ -944,9 +948,17 @@ export function ProblemManager({
                 : "当前是管理员预览；可将当前筛选范围的全部分页保存为自定义题序。"}
             </p>
           </div>
-          <ProblemLibraryFilters key={listHref()} basePath="/admin/problems" compact filters={currentFilters} difficulties={difficultyOptions} pageSize={pagination.pageSize} onApply={applyFilters} />
-          {listLoading ? <p className="mt-3 text-sm font-semibold text-ink-600" role="status">正在更新题目列表…</p> : null}
-          {listError ? <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{listError}。当前仍显示上次结果，请重新搜索。</p> : null}
+          <ProblemLibraryFilters
+            key={listHref()}
+            basePath="/admin/problems"
+            compact
+            filters={currentFilters}
+            difficulties={difficultyOptions}
+            pageSize={pagination.pageSize}
+            loading={listLoading}
+            onApply={applyFilters}
+          />
+          {listError ? <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{listError}。当前仍显示上次结果，请重新搜索后再操作。</p> : null}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
               <CategoryButton
@@ -1069,19 +1081,23 @@ export function ProblemManager({
           <label className="inline-flex items-center gap-2 text-sm font-black text-ink-800">
             <input
               checked={allCurrentPageSelected}
-              disabled={problems.length === 0}
+              disabled={listUnavailable || pending || problems.length === 0}
               onChange={toggleCurrentPage}
               type="checkbox"
             />
             全选当前页
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-sm font-semibold text-ink-600">
-              已选择 {selectedIds.length} 道题
-            </span>
+            {listLoading ? (
+              <span className="inline-flex items-center gap-2 text-sm font-semibold text-steel" role="status">
+                <LoaderCircle aria-hidden className="ui-busy" size={16} />正在更新题目列表…
+              </span>
+            ) : (
+              <span className="text-sm font-semibold text-ink-600">已选择 {selectedIds.length} 道题</span>
+            )}
             <button
               className="btn btn-danger px-3 py-2"
-              disabled={selectedIds.length === 0 || pending}
+              disabled={listUnavailable || selectedIds.length === 0 || pending}
               onClick={bulkDeleteProblems}
               type="button"
             >
@@ -1096,7 +1112,7 @@ export function ProblemManager({
           </p>
         ) : null}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] border-collapse">
+          <table aria-busy={listLoading} className="w-full min-w-[980px] border-collapse">
             <thead>
               <tr className="border-b border-ink-950/10 bg-white/55 text-left">
                 <th className="table-head px-5 py-3">选择</th>
@@ -1130,6 +1146,7 @@ export function ProblemManager({
                     <input
                       aria-label={`选择题目 ${problem.title}`}
                       checked={selectedIds.includes(problem.id)}
+                      disabled={listUnavailable || pending}
                       onChange={() => toggleProblem(problem.id)}
                       type="checkbox"
                     />
@@ -1229,7 +1246,7 @@ export function ProblemManager({
                     <div className="flex justify-end gap-2">
                       <button
                         className="btn btn-secondary px-3 py-2"
-                        disabled={loadingProblemId !== null || pending}
+                        disabled={listUnavailable || loadingProblemId !== null || pending}
                         onClick={() => void editProblem(problem)}
                         type="button"
                       >
@@ -1238,6 +1255,7 @@ export function ProblemManager({
                       </button>
                       <button
                         className="btn btn-danger px-3 py-2"
+                        disabled={listUnavailable || pending}
                         onClick={() => deleteProblem(problem)}
                         type="button"
                       >

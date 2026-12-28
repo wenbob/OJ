@@ -21,13 +21,13 @@ export function Pagination({
   const nextPage = Math.min(totalPages, page + 1);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-950/10 p-5 text-sm font-semibold text-ink-700">
+    <nav aria-label="列表分页" className="list-pagination flex flex-wrap items-center justify-between gap-3 border-t border-ink-950/10 p-5 text-sm font-semibold text-ink-700">
       <span>
         共 {total} 条，每页 {pageSize} 条，第 {page} / {totalPages} 页
       </span>
       <div className="flex gap-2">
         {page <= 1 ? (
-          <span className="btn btn-secondary pointer-events-none px-3 py-2 opacity-50">
+          <span aria-disabled="true" className="btn btn-secondary pointer-events-none px-3 py-2 opacity-50">
             上一页
           </span>
         ) : (
@@ -40,7 +40,7 @@ export function Pagination({
           </NavigationLink>
         )}
         {page >= totalPages ? (
-          <span className="btn btn-secondary pointer-events-none px-3 py-2 opacity-50">
+          <span aria-disabled="true" className="btn btn-secondary pointer-events-none px-3 py-2 opacity-50">
             下一页
           </span>
         ) : (
@@ -53,7 +53,7 @@ export function Pagination({
           </NavigationLink>
         )}
       </div>
-    </div>
+    </nav>
   );
 }
 

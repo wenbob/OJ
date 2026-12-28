@@ -1,21 +1,48 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTransition, type FormEvent } from "react";
-import { Search } from "lucide-react";
+import { useEffect, useRef, useTransition, type FormEvent, type ReactNode } from "react";
+import { LoaderCircle, Search } from "lucide-react";
 import { NavigationLink } from "@/components/NavigationLink";
 import { problemLibraryHref, type ProblemLibraryPath, type ProblemListFilters } from "@/lib/problemListFilters";
 
-export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePath = "/student/problems", compact = false, onApply }: {
+export function ProblemCategories({ selected, children }: { selected: string; children: ReactNode }) {
+  const list = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const parent = list.current;
+    const active = parent?.querySelector<HTMLElement>("[aria-current=page]");
+    if (!parent || !active) return;
+
+    // Only move the chip list. A restored filter must not scroll the page away from the results.
+    const reveal = () => {
+      const box = parent.getBoundingClientRect();
+      const chip = active.getBoundingClientRect();
+      if (chip.top < box.top + 4 || chip.height + 8 > box.height) parent.scrollTop += chip.top - box.top - 4;
+      else if (chip.bottom > box.bottom - 4) parent.scrollTop += chip.bottom - box.bottom + 4;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(parent);
+    observer.observe(active);
+    return () => observer.disconnect();
+  }, [selected]);
+
+  return <nav ref={list} className="library-categories" aria-label="题目分类">{children}</nav>;
+}
+
+export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePath = "/student/problems", compact = false, loading = false, onApply }: {
   filters: ProblemListFilters;
   difficulties: string[];
   pageSize: number;
   basePath?: ProblemLibraryPath;
   compact?: boolean;
+  loading?: boolean;
   onApply?: (filters: ProblemListFilters) => Promise<void>;
 }) {
   const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [navigating, startTransition] = useTransition();
+  const pending = navigating || loading;
 
   function apply(form: HTMLFormElement) {
     const data = new FormData(form);
@@ -30,10 +57,13 @@ export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePat
   }
 
   function changeFilters(nextFilters: ProblemListFilters) {
-    startTransition(async () => {
-      if (onApply) await onApply(nextFilters);
-      else router.push(problemLibraryHref(nextFilters, { pageSize, basePath }));
-    });
+    // In-place updates must disable old rows immediately. Only the library
+    // links wait for an App Router transition before replacing their content.
+    if (onApply) {
+      void onApply(nextFilters);
+      return;
+    }
+    startTransition(() => router.push(problemLibraryHref(nextFilters, { pageSize, basePath })));
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -65,7 +95,10 @@ export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePat
         </select>
       </label>
       <div className="flex flex-wrap items-center gap-3">
-        <button className="btn btn-primary" disabled={pending} type="submit"><Search aria-hidden="true" size={16} />{pending ? "查询中…" : "搜索"}</button>
+        <button className="btn btn-primary" aria-busy={pending} disabled={pending} type="submit">
+          {pending ? <LoaderCircle className="ui-busy" aria-hidden size={16} /> : <Search aria-hidden size={16} />}
+          {pending ? "查询中" : "搜索"}
+        </button>
         {onApply ? <button className="academy-text-link text-sm" disabled={pending} onClick={() => changeFilters(clearedFilters)} type="button">清空筛选</button> : <NavigationLink className="academy-text-link text-sm" href={clearHref}>清空筛选</NavigationLink>}
       </div>
     </form>

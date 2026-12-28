@@ -98,6 +98,16 @@ test("missing, multiline, long and truncated sample output stays readable", asyn
   await expect(comparison.getByLabel("此处缺少内容", { exact: true })).toBeVisible();
   await expect(comparison.getByRole("button", { name: "复制程序输出" })).toHaveCount(0);
 
+  const prefix = "same\n".repeat(25);
+  response = runResult(prefix + "3\nend", prefix + "4\nend");
+  await run();
+  await expect(comparison.getByTestId("sample-actual-output").locator("mark")).toBeInViewport();
+  await expect.poll(() => comparison.getByTestId("sample-expected-output").evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "放大结果区" }).click();
+  await expect(comparison.getByTestId("sample-actual-output").locator("mark")).toBeInViewport();
+  await page.getByRole("button", { name: "还原结果区" }).click();
+  await expect(comparison.getByTestId("sample-actual-output").locator("mark")).toBeInViewport();
+
   response = runResult(`begin\n${"a".repeat(4500)}\nend`, `begin\n${"b".repeat(4500)}\nend`);
   await run();
   await expect(comparison).toContainText("输出较长，红色区域需要检查。");

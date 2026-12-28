@@ -153,8 +153,8 @@ function RewardDialog({ rewardId, doubledPoints, close }: { rewardId?: number; d
     document.addEventListener("keydown", keydown);
     return () => { document.body.style.overflow = overflow; document.removeEventListener("keydown", keydown); previous?.focus(); };
   }, [close]);
-  return createPortal(<div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-950/40 p-4">
-    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="reward-dialog-title" className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-[#fffdf8] p-5 shadow-xl">
+  return createPortal(<div className="dialog-shade z-[60]">
+    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="reward-dialog-title" className="dialog-sheet max-w-md overflow-y-auto p-5">
       <div className="mb-4 flex items-center justify-between gap-4"><h2 id="reward-dialog-title" className="flex items-center gap-2 text-xl font-black"><Sparkles className="text-clay" />通过奖励</h2><button className="p-2" aria-label="关闭奖励弹窗" onClick={close}><X size={20} /></button></div>
       {doubledPoints > 0 && <p className="mb-4 rounded-lg bg-amber-50 p-3 font-bold text-clay">翻倍挑战成功！已额外获得 {doubledPoints} 积分。</p>}
       {rewardId && <RewardsPanel rewardId={rewardId} />}

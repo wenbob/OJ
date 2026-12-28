@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { NavigationLink } from "@/components/NavigationLink";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -17,9 +17,9 @@ export function StartExamButton({
 
   if (initialStatus === "submitted" || initialStatus === "expired") {
     return (
-      <Link className="btn btn-primary" href={`/student/exams/${examId}/result`}>
+      <NavigationLink className="btn btn-primary" href={`/student/exams/${examId}/result`}>
         查看结果
-      </Link>
+      </NavigationLink>
     );
   }
 
@@ -53,6 +53,7 @@ export function StartExamButton({
   return (
     <div className="grid gap-2">
       <button
+        aria-busy={pending}
         className="btn btn-primary"
         disabled={pending}
         onClick={startExam}
@@ -65,7 +66,7 @@ export function StartExamButton({
             : "开始考试"}
       </button>
       {error ? (
-        <p className="text-sm font-semibold text-rose-700">{error}</p>
+        <p role="alert" className="text-sm font-semibold text-rose-700">{error}</p>
       ) : null}
     </div>
   );

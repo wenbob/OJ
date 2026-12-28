@@ -5,6 +5,7 @@ import { resolveBrowserTitle } from "@/lib/browserIdentity";
 import { getPublicSettings } from "@/lib/settings";
 import "katex/dist/katex.min.css";
 import "./globals.css";
+import "./collections.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getPublicSettings();

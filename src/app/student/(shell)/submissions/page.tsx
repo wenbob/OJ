@@ -1,3 +1,4 @@
+import { InitialContent } from "@/components/InitialContent";
 import { AcademyEmptyState } from "@/components/AcademyEmptyState";
 import { PageHeading } from "@/components/PageHeading";
 import Link from "next/link";
@@ -16,7 +17,11 @@ type PageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export default async function StudentSubmissionsPage({ searchParams }: PageProps) {
+export default function StudentSubmissionsPage(props: PageProps) {
+  return <InitialContent kind="submissions"><SubmissionsContent {...props} /></InitialContent>;
+}
+
+async function SubmissionsContent({ searchParams }: PageProps) {
   const user = await requirePageUser("student");
   const query = await searchParams;
   const { page, pageSize, skip } = readPaginationFromObject(query);

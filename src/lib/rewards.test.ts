@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acceptRewardChallenge, cancelRewardChallengesForArchivedProblems, drawReward, getRewards, recordAcceptedRewards, rewardTransaction } from "./rewards";
+import { acceptRewardChallenge, cancelRewardChallengesForArchivedProblems, drawReward, getRewards, recordSubmissionOutcome, rewardTransaction } from "./rewards";
 import { getStudentRankingSummaryForUser } from "./ranking";
 import { REWARD_OFFER_DURATION_MS, validateRewardRange } from "./rewardShared";
 
@@ -22,8 +22,10 @@ async function submit(problemId: number, options: { userId?: number; receivedAt?
     const receivedAt = options.receivedAt ?? new Date();
     const submission = await tx.submission.create({ data: { userId, problemId, status: options.status ?? "Accepted", code: "A", language: "test",
       createdAt: receivedAt, examId: options.examId ?? null, submissionType: options.examId ? "exam" : "practice" } });
-    return recordAcceptedRewards(tx, { userId, submissionId: submission.id, status: submission.status,
-      receivedAt, examId: options.examId ?? null, problem: p });
+    const { role } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { role: true } });
+    const { firstAccepted, rewards } = await recordSubmissionOutcome(tx, { userId, submissionId: submission.id,
+      status: submission.status, receivedAt, examId: options.examId ?? null, problem: p }, role);
+    return { firstAccepted, ...rewards };
   }, db);
 }
 async function earned(id = 1) { const result = await submit(id); await drawReward(1, result.rewardId!, db); return result.rewardId!; }
@@ -49,16 +51,26 @@ afterEach(async () => { vi.useRealTimers(); await db.$disconnect(); rmSync(direc
 describe("persisted rewards", () => {
   it("awards one opportunity across concurrent first submissions, retries draw once and changes total ranking", async () => {
     const results = await Promise.all([submit(1), submit(1)]);
+    expect(results.filter(r => r.firstAccepted)).toHaveLength(1);
     expect(results.filter((r) => r.rewardId)).toHaveLength(1);
     const id = results.find((r) => r.rewardId)!.rewardId!;
     const drawn = await Promise.all([drawReward(1, id, db), drawReward(1, id, db)]);
     expect(drawn.map((r) => r.amount)).toEqual([7, 7]);
     expect(await db.pointReward.count()).toBe(1);
     expect(await getStudentRankingSummaryForUser(1, db)).toMatchObject({ points: 17, basePoints: 10, rewardPoints: 7 });
-    expect(await submit(1)).toEqual({ rewardId: null, doubledPoints: 0 });
+    expect(await submit(1)).toEqual({ firstAccepted: false, rewardId: null, doubledPoints: 0 });
     await expect(drawReward(2, id, db)).rejects.toMatchObject({ status: 404 });
     await expect(drawReward(3, id, db)).rejects.toMatchObject({ status: 403 });
     await expect(drawReward(4, id, db)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("recognizes first practice passes per account even when no rewards are available", async () => {
+    await db.systemSetting.update({ where: { key: "rewardsEnabled" }, data: { value: "false" } });
+    for (const userId of [1, 3, 4]) {
+      expect((await submit(1, { userId, status: "Wrong Answer" })).firstAccepted).toBe(false);
+      expect(await submit(1, { userId })).toMatchObject({ firstAccepted: true, rewardId: null });
+      expect((await submit(1, { userId })).firstAccepted).toBe(false);
+    }
   });
 
   it("preserves snapshots across config changes, disabled mode and reconnection", async () => {
@@ -79,8 +91,8 @@ describe("persisted rewards", () => {
     expect((await submit(2, { userId: 4 })).rewardId).toBeNull();
     expect((await submit(2, { status: "Wrong Answer" })).rewardId).toBeNull();
     const exam = await db.exam.create({ data: { title: "exam", status: "published" } });
-    expect((await submit(2, { examId: exam.id })).rewardId).toBeNull();
-    expect((await submit(2)).rewardId).toBeNull();
+    expect(await submit(2, { examId: exam.id })).toMatchObject({ firstAccepted: false, rewardId: null });
+    expect(await submit(2)).toMatchObject({ firstAccepted: false, rewardId: null });
   });
 
   it("selects only available same-type same-category unanswered valid questions and enforces one active challenge", async () => {

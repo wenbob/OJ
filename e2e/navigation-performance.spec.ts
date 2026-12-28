@@ -54,7 +54,7 @@ async function expectPersistentShellNavigation({
   try {
     await expect.poll(() => delayedRsc).toBe(true);
     await expect(currentContent).toHaveAttribute("data-current-page-probe", marker);
-    await expect(page.locator("[data-route-loading]")).toHaveCount(0);
+    await expect(page.locator("[data-route-loading], .initial-content")).toHaveCount(0);
     await expect(page.locator(".skeleton-shimmer")).toHaveCount(0);
     await expect(header.getByRole("link").first()).toBeEnabled();
 
@@ -115,7 +115,7 @@ test("slow navigation keeps the current page visible with only link feedback", a
       "data-current-page-probe",
       "student-home",
     );
-    await expect(page.locator("[data-route-loading]")).toHaveCount(0);
+    await expect(page.locator("[data-route-loading], .initial-content")).toHaveCount(0);
     await expect(page.locator(".skeleton-shimmer")).toHaveCount(0);
     await expect(header.getByRole("link").first()).toBeEnabled();
 
@@ -227,7 +227,7 @@ test("formal exam navigation uses one RSC request and never mounts the normal sh
       "data-current-page-probe",
       "exam-detail",
     );
-    await expect(page.locator("[data-route-loading]")).toHaveCount(0);
+    await expect(page.locator("[data-route-loading], .initial-content")).toHaveCount(0);
     await expect(page.locator(".skeleton-shimmer")).toHaveCount(0);
     await expect(page.locator('nav[aria-label="主导航"]')).toBeVisible();
 

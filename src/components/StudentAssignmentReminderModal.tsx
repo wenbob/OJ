@@ -201,7 +201,7 @@ export function StudentAssignmentReminderModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(22,23,19,0.72)] p-3 sm:p-6"
+      className="dialog-shade z-[100]"
       data-testid="pending-assignment-reminder"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
@@ -215,7 +215,7 @@ export function StudentAssignmentReminderModal({
         aria-describedby="pending-assignment-reminder-description"
         aria-labelledby="pending-assignment-reminder-title"
         aria-modal="true"
-        className="relative flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden border border-[#d7c7ad] bg-[#fffaf1] shadow-[0_30px_90px_rgba(22,23,19,0.34)]"
+        className="dialog-sheet relative flex max-w-2xl flex-col overflow-hidden"
         ref={dialogRef}
         role="dialog"
       >

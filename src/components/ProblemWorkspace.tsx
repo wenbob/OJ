@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import "./problemWorkspace.css";
 import "./practiceAssistant.css";
+import "./programmingFeedback.css";
 
 type Panel = "statement" | "answer" | "results" | "assistant";
 type Workspace = {
@@ -28,6 +29,11 @@ export function WorkspaceActions({ children }: { children: ReactNode }) {
   return workspace?.actions ? createPortal(children, workspace.actions) : children;
 }
 
+export function WorkspaceResults({ children }: { children: ReactNode }) {
+  const workspace = useProblemWorkspace();
+  return workspace?.feedback ? createPortal(children, workspace.feedback) : children;
+}
+
 export function WorkspaceFeedback({ title, children }: { title: string; children: ReactNode }) {
   const workspace = useProblemWorkspace();
   const result = useRef<HTMLDetailsElement>(null);
@@ -48,7 +54,7 @@ export function WorkspaceFeedback({ title, children }: { title: string; children
       <div>{children}</div>
     </details>
   );
-  return workspace?.feedback ? createPortal(content, workspace.feedback) : content;
+  return <WorkspaceResults>{content}</WorkspaceResults>;
 }
 
 const clamp = (value: number) => Math.max(38, Math.min(62, Math.round(value)));

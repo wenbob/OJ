@@ -112,15 +112,28 @@ export async function acceptRewardChallenge(userId: number, rewardId: number, db
   }, db);
 }
 
-// Called inside the same transaction that saves the judged submission.
-export async function recordAcceptedRewards(tx: Db, input: {
+type JudgedSubmission = {
   userId: number; submissionId: number; status: string; examId: number | null; receivedAt: Date;
   problem: { id: number; title: string; problemType: string; category: string };
-}): Promise<RewardSubmissionUpdate> {
+};
+
+// Run once in the submission write transaction. A previous AC from any device
+// or exam counts, independent of whether the account can earn rewards.
+export async function recordSubmissionOutcome(tx: Db, input: JudgedSubmission, role: string) {
   const empty = { rewardId: null, doubledPoints: 0 };
-  if (input.status !== "Accepted" || input.examId !== null) return empty;
+  if (input.status !== "Accepted" || input.examId !== null) return { firstAccepted: false, rewards: empty };
+  const prior = await tx.submission.findFirst({ where: { userId: input.userId, problemId: input.problem.id,
+    status: "Accepted", id: { not: input.submissionId } }, select: { id: true } });
+  const firstAccepted = !prior;
+  const rewards = role === "student" ? await recordAcceptedRewards(tx, input, firstAccepted) : empty;
+  return { firstAccepted, rewards };
+}
+
+async function recordAcceptedRewards(tx: Db, input: JudgedSubmission, firstAccepted: boolean): Promise<RewardSubmissionUpdate> {
   const user = await tx.user.findUnique({ where: { id: input.userId }, select: { role: true } });
-  if (user?.role !== "student" || await hasRewardBlockingExam(tx, input.userId, input.receivedAt)) return empty;
+  if (user?.role !== "student" || await hasRewardBlockingExam(tx, input.userId, input.receivedAt)) {
+    return { rewardId: null, doubledPoints: 0 };
+  }
   let doubledPoints = 0;
   const target = await tx.problem.findUnique({ where: { id: input.problem.id }, select: { archivedAt: true } });
   if (target && !target.archivedAt) {
@@ -141,9 +154,7 @@ export async function recordAcceptedRewards(tx: Db, input: {
       } });
     }
   }
-  const prior = await tx.submission.findFirst({ where: { userId: input.userId, problemId: input.problem.id,
-    status: "Accepted", id: { not: input.submissionId } }, select: { id: true } });
-  if (prior) return { rewardId: null, doubledPoints };
+  if (!firstAccepted) return { rewardId: null, doubledPoints };
   const config = { rewardsEnabled: "true", rewardMinPoints: "1", rewardMaxPoints: "10" };
   const rows = await tx.systemSetting.findMany({ where: { key: { in: Object.keys(config) } } });
   for (const row of rows) config[row.key as keyof typeof config] = row.value;

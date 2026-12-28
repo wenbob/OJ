@@ -1,3 +1,4 @@
+import { InitialContent } from "@/components/InitialContent";
 import { ArrowRight, ChevronDown, Megaphone } from "lucide-react";
 import { NavigationLink } from "@/components/NavigationLink";
 import { PageHeading } from "@/components/PageHeading";
@@ -17,7 +18,11 @@ import type { RankTier } from "@/lib/ladderShared";
 import { getStudentTasks } from "@/lib/studentTasks";
 import { StudentToday } from "@/components/StudentToday";
 
-export default async function StudentHomePage() {
+export default function StudentHomePage() {
+  return <InitialContent kind="home"><HomeContent /></InitialContent>;
+}
+
+async function HomeContent() {
   const user = await requirePageUser("student");
   const ladderSettings = await getLadderSettingsForRender();
   const [problemCount, examCount, settings, assignmentData, rankings, learningReview, recentSubmissions] = await Promise.all([

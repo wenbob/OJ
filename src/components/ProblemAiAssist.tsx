@@ -74,11 +74,22 @@ export function ProblemAiAssist({
   const [configuredCooldownSeconds, setConfiguredCooldownSeconds] = useState(
     initialCooldownSeconds ?? 0,
   );
-  const messageEndRef = useRef<HTMLDivElement>(null);
+  // This position belongs to the mounted conversation only. Do not write
+  // transient reading state to shared draft or chat storage.
+  const reading = useRef({ follow: true, top: 0 });
 
   const disabled = pending || remainingSeconds > 0 || loadedStorageKey !== storageKey;
   const changed = latest && latest.mode !== "overview" && latest.version !== draft.version;
   const hasChat = messages.length > 0 || pending;
+
+  function rememberPosition() {
+    const log = chatLog.current;
+    if (!log?.clientHeight) return;
+    reading.current = {
+      follow: log.scrollHeight - log.clientHeight - log.scrollTop <= 24,
+      top: log.scrollTop,
+    };
+  }
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -112,26 +123,19 @@ export function ProblemAiAssist({
   useEffect(() => {
     const log = chatLog.current;
     if (!log) return;
-    // A reply may finish while the student is looking at the problem.
+    // Hidden tabs have zero height. Only restore the log, never move the
+    // whole page or Monaco when a response finishes in the background.
     const observer = new ResizeObserver(() => {
-      if (log.clientHeight) log.scrollTop = log.scrollHeight;
+      if (log.clientHeight) log.scrollTop = reading.current.follow ? log.scrollHeight : reading.current.top;
     });
     observer.observe(log);
     return () => observer.disconnect();
-  }, [practice]);
+  }, [hasChat, practice]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      if (chatLog.current) {
-        chatLog.current.scrollTop = chatLog.current.scrollHeight;
-        return;
-      }
-      messageEndRef.current?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "auto"
-          : "smooth",
-        block: "nearest",
-      });
+      const log = chatLog.current;
+      if (log?.clientHeight && reading.current.follow) log.scrollTop = log.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
   }, [messages, pending, streamingAdvice, streamStatus]);
@@ -144,6 +148,7 @@ export function ProblemAiAssist({
       return;
     }
 
+    reading.current.follow = true;
     setError("");
     setPending(true);
     setPendingPrompt(userText);
@@ -322,6 +327,7 @@ export function ProblemAiAssist({
     ) {
       return;
     }
+    reading.current = { follow: true, top: 0 };
     setMessages([]);
     setConversationId(createAiChatClientId());
     setError("");
@@ -344,7 +350,7 @@ export function ProblemAiAssist({
             </button>
           )}
         </header>
-        <div ref={chatLog} role="log" aria-label="本题对话" aria-live="polite" className="ai-desk-log"
+        <div ref={chatLog} onScroll={rememberPosition} role="log" aria-label="本题对话" aria-live="polite" aria-busy={pending} className="ai-desk-log"
           tabIndex={hasChat ? 0 : -1}>
           {!hasChat && (
             <div className="ai-desk-welcome">
@@ -364,10 +370,10 @@ export function ProblemAiAssist({
           ))}
           {pending && (
             <>
-              <div className="ai-desk-turn" data-speaker="user"><p>{pendingPrompt}</p></div>
-              <div className="ai-desk-turn" data-speaker="assistant">
+              <div className="ai-desk-turn ai-reply-in" data-speaker="user"><p>{pendingPrompt}</p></div>
+              <div className="ai-desk-turn ai-reply-in" data-speaker="assistant">
                 <span className="ai-desk-author">AI</span>
-                {streamingAdvice ? <p>{streamingAdvice}</p> : <small>{streamStatus || "正在阅读题目…"}</small>}
+                {streamingAdvice ? <p className="ai-stream">{streamingAdvice}</p> : <small>{streamStatus || "正在阅读题目…"}</small>}
               </div>
             </>
           )}
@@ -453,8 +459,11 @@ export function ProblemAiAssist({
 
       {messages.length > 0 || pending ? (
         <div
+          ref={chatLog}
+          onScroll={rememberPosition}
+          aria-busy={pending}
           aria-live="polite"
-          className="mt-4 max-h-80 space-y-3 overflow-y-auto border border-indigo-200 bg-white/80 p-3"
+          className="mt-4 max-h-80 space-y-3 overflow-y-auto overscroll-contain border border-indigo-200 bg-white/80 p-3 [overflow-anchor:none]"
         >
           {messages.map((message) => (
             <article
@@ -499,7 +508,6 @@ export function ProblemAiAssist({
               </div>
             </>
           ) : null}
-          <div ref={messageEndRef} />
         </div>
       ) : (
         <div className="mt-4 border border-dashed border-indigo-200 bg-white/60 px-3 py-4 text-center text-xs font-semibold leading-5 text-indigo-800">

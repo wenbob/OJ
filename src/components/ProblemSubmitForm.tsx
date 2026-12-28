@@ -3,7 +3,7 @@
 import Image from "next/image";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { SendHorizontal } from "lucide-react";
+import { LoaderCircle, SendHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { createPortal } from "react-dom";
 import { getServerClockOffset } from "@/components/ExamCountdown";
@@ -12,6 +12,8 @@ import { useAutomaticOverlay } from "@/lib/automaticOverlay";
 import { ObjectiveSubmissionBreakdown } from "@/components/ObjectiveSubmissionBreakdown";
 import { ProblemAiAssist } from "@/components/ProblemAiAssist";
 import { ProblemRunPanel } from "@/components/ProblemRunPanel";
+import { useJudgeCooldown } from "./useJudgeCooldown";
+import type { DisplaySample } from "@/lib/problemSamples";
 import { ProgrammingSubmissionResult } from "@/components/ProgrammingSubmissionResult";
 import { RewardAfterAccepted } from "@/components/RewardsPanel";
 import type { RewardSubmissionUpdate } from "@/lib/rewardShared";
@@ -107,6 +109,7 @@ function ProblemSubmitFormContent({
   enableRewards = false,
   refreshOnSuccess = false,
   sampleCount = 0,
+  firstSample,
 }: {
   aiCooldownSeconds?: number;
   aiEndpoint?: string;
@@ -133,6 +136,7 @@ function ProblemSubmitFormContent({
   enableRewards?: boolean;
   refreshOnSuccess?: boolean;
   sampleCount?: number;
+  firstSample?: DisplaySample;
 }) {
   const router = useRouter();
   const objective = problemType === "objective";
@@ -197,6 +201,9 @@ function ProblemSubmitFormContent({
   const [error, setError] = useState("");
   const [posting, setPending] = useState(false);
   const pending = posting || Boolean(session?.submitting);
+  const [submitted, setSubmitted] = useState({ attempt: 0, code: "" });
+  const submitCooldown = useJudgeCooldown();
+  const showArtwork = draftContext.scope === "practice";
 
   const [showAcceptedPopup, setShowAcceptedPopup] = useState(false);
   const [rewardUpdate, setRewardUpdate] = useState<RewardSubmissionUpdate | null>(null);
@@ -343,8 +350,10 @@ function ProblemSubmitFormContent({
   ]);
 
   useEffect(() => {
-    void preloadAcSuccessImage();
-  }, []);
+    if (showArtwork && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      void preloadAcSuccessImage();
+    }
+  }, [showArtwork]);
 
   useEffect(() => {
     if (!examEndsAt) return;
@@ -416,13 +425,14 @@ function ProblemSubmitFormContent({
   }
 
   async function submitAnswer() {
-    if (invalid || pending) return;
+    if (invalid || pending || submitCooldown.seconds) return;
     setShowMissingConfirm(false);
     if (disabled || timeExpired) {
       setError(disabledMessage ?? "考试已结束，不能继续提交");
       return;
     }
 
+    if (!objective) setSubmitted(current => ({ attempt: current.attempt + 1, code }));
     setPending(true);
     setError("");
     setResult(null);
@@ -439,15 +449,18 @@ function ProblemSubmitFormContent({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code, examId, learningAssignmentId }),
     });
-    const data = await response.json();
+    const data = await response.json().catch(() => null);
     if (!mountedRef.current) return;
 
     if (!response.ok) {
-      setPending(false);
-      setError(data.error ?? "提交失败");
+      if (!objective && (response.status === 429 || response.status === 503)) {
+        submitCooldown.start(data?.retryAfterSeconds ?? response.headers.get("Retry-After"));
+      }
+      setError(data?.error || "提交失败，请稍后再试。");
       return;
     }
 
+    if (!data?.submission?.status) throw new Error("Missing submission result");
     setResult(data.submission);
     setCountedForLearningAssignment(Boolean(data.countedForLearningAssignment));
     setLearningAssignmentDetached(Boolean(data.learningAssignmentDetached));
@@ -471,10 +484,12 @@ function ProblemSubmitFormContent({
       }
     }
     if (data.submission?.status === "Accepted") {
-      const artworkReady = await preloadAcSuccessImage();
-      if (!mountedRef.current) return;
-      setAcceptedArtworkReady(artworkReady);
-      setShowAcceptedPopup(true);
+      if (data.firstAccepted && showArtwork && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const artworkReady = await preloadAcSuccessImage();
+        if (!mountedRef.current) return;
+        setAcceptedArtworkReady(artworkReady);
+        setShowAcceptedPopup(true);
+      }
       setRewardUpdate(data.rewards ?? null);
     }
     if (
@@ -486,7 +501,7 @@ function ProblemSubmitFormContent({
       router.refresh();
     }
     } catch {
-      if (mountedRef.current) setError("网络异常，未能确认提交结果。请查看提交记录；奖励会保存在“我的奖励”中。");
+      if (mountedRef.current) setError("网络异常，未能确认提交结果。请先查看提交记录，避免重复提交。");
     } finally {
       if (mountedRef.current) setPending(false);
     }
@@ -557,13 +572,68 @@ function ProblemSubmitFormContent({
     <button
       className="btn btn-primary"
       data-hand-in={shouldFinishExamAfterObjectiveSubmit || undefined}
-      disabled={invalid || showMissingConfirm || pending || disabled || timeExpired || waitingForDraft || showObjectiveExamConfirm || Boolean(session?.oversized.length)}
+      aria-busy={pending}
+      disabled={invalid || showMissingConfirm || pending || submitCooldown.seconds > 0 || disabled || timeExpired || waitingForDraft || showObjectiveExamConfirm || Boolean(session?.oversized.length)}
       onClick={submit}
       type="button"
     >
-      <SendHorizontal size={16} />
-      {pending ? "提交中" : objective ? "提交答案" : "提交代码"}
+      {pending ? <LoaderCircle className="ws-busy" aria-hidden size={16} /> : <SendHorizontal aria-hidden size={16} />}
+      {pending ? "提交中" : submitCooldown.seconds ? `${submitCooldown.seconds} 秒后可提交` : objective ? "提交答案" : "提交代码"}
     </button>
+  );
+
+  const editor = (
+    <div className="mt-4 ws-editor-wrap">
+      {draftStatus === "loading" ? (
+        <div style={{ height: "min(44dvh, 460px)" }} />
+      ) : objective ? (
+        <ObjectiveAnswerCard
+          ref={card}
+          items={objectiveItems}
+          storageKey={storageKey}
+          value={code}
+          onChange={editDraft}
+          onQuestionChange={workspace?.selectQuestion}
+          disabled={disabled || timeExpired || pending}
+        />
+      ) : (
+        <CodeEditor
+          key={storageKey}
+          height="100%"
+          language="cpp"
+          value={code}
+          onChange={editDraft}
+          readOnly={disabled || timeExpired}
+        />
+      )}
+    </div>
+  );
+  const submissionContent = result && (
+    <div
+      aria-live="polite"
+      className="ws-submission scroll-mt-4"
+      data-testid="submission-result"
+    >
+      {objective ? (
+        <ObjectiveSubmissionBreakdown
+          caseResults={result.caseResults ?? []}
+          detailHref={`${detailHrefBase}/${result.id}`}
+        />
+      ) : (
+        <ProgrammingSubmissionResult
+          detailHref={`${detailHrefBase}/${result.id}`}
+          passedCount={result.passedCount}
+          runtimeMs={result.runtimeMs}
+          status={result.status}
+          totalCount={result.totalCount}
+        />
+      )}
+      {learningAssignmentDetached ? (
+        <p className="mt-3 border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-black text-amber-900">
+          评测期间老师已将此题移出专项练习。本次提交已保留为普通练习，但不会计入任务进度。
+        </p>
+      ) : null}
+    </div>
   );
 
   // The panel and the inline exam assistant must use the same request scope.
@@ -590,16 +660,13 @@ function ProblemSubmitFormContent({
             {aiOpened && assistant}
           </details>
       )}
-      <section className={`surface ws-form ${objectiveCompact && objective ? "p-4" : "p-5"}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-black">
-            {objective ? "答题卡" : "C++17 代码"}
-          </h2>
+      <section className={`surface ws-form ${objective ? (objectiveCompact ? "p-4" : "p-5") : "ws-code"}`}>
+      {objective && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-black">答题卡</h2>
+          <span className="text-xs font-bold text-steel">共 {objectiveItems.length} 题</span>
         </div>
-        {objective && <span className="text-xs font-bold text-steel">共 {objectiveItems.length} 题</span>}
-        {workspace?.assistantTitle !== undefined && draftNote}
-      </div>
+      )}
       {alternative ? (
         <div className="mt-3 rounded-xl border border-steel/20 bg-steel/5 p-3 text-sm" role="group" aria-label="历史提交与本机草稿">
           <p className="font-semibold text-ink-900" role="status">
@@ -628,31 +695,7 @@ function ProblemSubmitFormContent({
           </div>
         </div>
       ) : null}
-      <div className="mt-4 ws-editor-wrap">
-        {draftStatus === "loading" ? (
-          <div style={{ height: "min(44dvh, 460px)" }} />
-        ) : objective ? (
-          <ObjectiveAnswerCard
-            ref={card}
-            items={objectiveItems}
-            storageKey={storageKey}
-            value={code}
-            onChange={editDraft}
-            onQuestionChange={workspace?.selectQuestion}
-            disabled={disabled || timeExpired || pending}
-          />
-        ) : (
-          <CodeEditor
-            key={storageKey}
-            height={workspace?.assistantTitle !== undefined ? "100%" : "clamp(240px, 42dvh, 620px)"}
-            language="cpp"
-            value={code}
-            onChange={editDraft}
-            readOnly={disabled || timeExpired}
-          />
-        )}
-      </div>
-      {workspace?.assistantTitle === undefined && draftNote}
+      {objective && <>{editor}{draftNote}</>}
       {group && examGroups && <ExamSaveStatus group={group} groups={examGroups} />}
       {loadMessage ? (
         <p className="mt-3 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
@@ -668,6 +711,14 @@ function ProblemSubmitFormContent({
         <WorkspaceActions>{submitButton}</WorkspaceActions>
       ) : (
         <ProblemRunPanel
+          heading={<><h2>C++17 代码</h2>{draftNote}</>}
+          editor={editor}
+          firstSample={firstSample}
+          submission={{
+            ...submitted, error, status: result?.status, content: submissionContent,
+            label: countedForLearningAssignment ? "已计入专项练习" :
+              learningAssignmentDetached ? "已移出专项练习" : result ? `#${result.id}` : "",
+          }}
           code={code}
           disabled={disabled || timeExpired || waitingForDraft}
           disabledMessage={waitingForDraft ? "正在读取草稿" : disabledMessage ?? "考试已结束，不能继续试运行"}
@@ -725,7 +776,7 @@ function ProblemSubmitFormContent({
       {session?.submitError && (
         <p className="mt-3 border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-800" role="alert">{session.submitError}</p>
       )}
-      {error ? (
+      {objective && error ? (
         <p
           className="mt-3 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700"
           role="alert"
@@ -733,7 +784,7 @@ function ProblemSubmitFormContent({
           {error}
         </p>
       ) : null}
-      {!error && (disabled || timeExpired) ? (
+      {objective && !error && (disabled || timeExpired) ? (
         <p className="mt-3 border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">
           {disabledMessage ?? "考试已结束，不能继续提交"}
         </p>
@@ -742,40 +793,11 @@ function ProblemSubmitFormContent({
         <NavigationLink className="btn btn-secondary" href={nextProblemHref} pendingLabel="正在打开下一题">继续下一题</NavigationLink>
       )}
       </WorkspaceActions>
-      {result ? (
+      {objective && result && (
         <WorkspaceFeedback title={result.status === "Accepted" ? "提交结果 · 已通过" : "提交结果 · 未通过"}>
-        <div
-          aria-live="polite"
-          className="scroll-mt-4"
-          data-testid="submission-result"
-        >
-          {objective ? (
-            <ObjectiveSubmissionBreakdown
-              caseResults={result.caseResults ?? []}
-              detailHref={`${detailHrefBase}/${result.id}`}
-            />
-          ) : (
-            <ProgrammingSubmissionResult
-              detailHref={`${detailHrefBase}/${result.id}`}
-              passedCount={result.passedCount}
-              runtimeMs={result.runtimeMs}
-              status={result.status}
-              totalCount={result.totalCount}
-            />
-          )}
-          {countedForLearningAssignment ? (
-            <p className="mt-3 border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-black text-emerald-800">
-              已计入专项练习，任务进度已更新。
-            </p>
-          ) : null}
-          {learningAssignmentDetached ? (
-            <p className="mt-3 border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-black text-amber-900">
-              评测期间老师已将此题移出专项练习。本次提交已保留为普通练习，但不会计入任务进度。
-            </p>
-          ) : null}
-        </div>
+          {submissionContent}
         </WorkspaceFeedback>
-      ) : null}
+      )}
       {acceptedPopup}
       {enableRewards && examId === undefined && <RewardAfterAccepted key={problemId} problemId={problemId} suspended={pending || showAcceptedPopup} update={rewardUpdate} />}
       </section>

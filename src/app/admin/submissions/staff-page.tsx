@@ -1,4 +1,5 @@
 // Shared server page for administrator and teacher shells.
+import { InitialContent } from "@/components/InitialContent";
 import { AcademyEmptyState } from "@/components/AcademyEmptyState";
 import { PageHeading } from "@/components/PageHeading";
 import Link from "next/link";
@@ -34,10 +35,11 @@ const statusOptions = [
   "Time Limit Exceeded",
 ];
 
-export async function StaffSubmissionsPage({
-  role,
-  searchParams,
-}: PageProps & { role: StaffRole }) {
+export function StaffSubmissionsPage(props: PageProps & { role: StaffRole }) {
+  return <InitialContent kind="submissions"><SubmissionsContent {...props} /></InitialContent>;
+}
+
+async function SubmissionsContent({ role, searchParams }: PageProps & { role: StaffRole }) {
   const user = await requireStaffPageUser(role);
   const basePath = getStaffBasePath(role);
   const query = await searchParams;

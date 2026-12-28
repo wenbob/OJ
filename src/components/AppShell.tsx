@@ -44,7 +44,8 @@ export async function AppShell({
         preference={preference}
         items={nav}
         brand={
-          <Link className="group flex min-w-0 items-center gap-3" href={roleHome(user.role)}>
+          <Link className="group flex min-w-0 items-center gap-3" href={roleHome(user.role)}
+            aria-label={`${siteName} ${title}首页`}>
             <BrandIdentity siteName={siteName} title={title} />
           </Link>
         }
@@ -75,7 +76,7 @@ export async function AppShell({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-app-shell-root>
+    <div className="flex min-h-0 flex-1 flex-col" data-app-shell-root data-student-shell={!locked || undefined}>
       {user.role === "student" ? <SessionPresenceGuard /> : null}
       <header className="arena-shell-header" data-app-shell-header>
         <div className="shell-header-top mx-auto max-w-7xl px-4 py-4 md:px-6">
@@ -88,6 +89,7 @@ export async function AppShell({
             </div>
           ) : (
             <Link
+              aria-label={`${siteName} ${title}首页`}
               className="group flex min-w-0 items-center gap-3"
               href={roleHome(user.role)}
             >

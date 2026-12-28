@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { POST } from "./route";
 
 vi.mock("@/lib/rewards", () => ({
-  recordAcceptedRewards: vi.fn(async () => ({ rewardId: null, doubledPoints: 0 })),
+  recordSubmissionOutcome: vi.fn(async () => ({ firstAccepted: true, rewards: { rewardId: null, doubledPoints: 0 } })),
   rewardTransaction: (_userId: number, task: never) => prisma.$transaction(task),
 }));
 
@@ -131,6 +131,7 @@ describe("learning assignment submission attribution", () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.countedForLearningAssignment).toBe(true);
+    expect(body.firstAccepted).toBe(true);
     expect(mocks.createSubmission).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ learningAssignmentId: 5, submissionType: "practice" }),

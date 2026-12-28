@@ -299,34 +299,30 @@ export default async function StudentExamTakePage({
                   title="数据范围"
                   value={selectedProblem.dataRange || "暂无"}
                 />
+                {selectedLatest && (
+                  <section className="mt-5 border-t border-ink-950/10 pt-4">
+                    <h3 className="font-bold">本题最近一次考试提交</h3>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-700">
+                      <StatusBadge status={selectedLatest.status} />
+                      <span>{selectedLatest.passedCount}/{selectedLatest.totalCount} 测试点</span>
+                      <span>{selectedLatest.runtimeMs}ms</span>
+                      <span>{formatDate(selectedLatest.createdAt)}</span>
+                    </div>
+                  </section>
+                )}
               </>
             )}
           </article>
 
           <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 xl:self-start">
-            {selectedLatest ? (
+            {selectedLatest && selectedProblemType === "objective" && (
               <section className="surface p-5">
                 <h2 className="text-lg font-black">本题最近一次考试提交</h2>
                 <div className="mt-3 grid gap-2 text-sm font-semibold text-ink-700">
-                  {selectedProblemType === "objective" ? (
-                    <span>
-                      答对 {selectedLatest.passedCount}/
-                      {selectedLatest.totalCount} 小题
-                    </span>
-                  ) : (
-                    <>
-                      <StatusBadge status={selectedLatest.status} />
-                      <span>
-                        {selectedLatest.passedCount}/{selectedLatest.totalCount}{" "}
-                        测试点
-                      </span>
-                      <span>{selectedLatest.runtimeMs}ms</span>
-                      <span>{formatDate(selectedLatest.createdAt)}</span>
-                    </>
-                  )}
+                  <span>答对 {selectedLatest.passedCount}/{selectedLatest.totalCount} 小题</span>
                 </div>
               </section>
-            ) : null}
+            )}
             <ProblemSubmitForm
               nextProblemHref={nextProblemHref}
               objectiveItems={objectiveItems}
@@ -354,6 +350,7 @@ export default async function StudentExamTakePage({
               }
               problemType={selectedProblemType}
               problemId={selectedProblem.id}
+              firstSample={samples[0]}
               sampleCount={samples.length}
               refreshOnSuccess
             />

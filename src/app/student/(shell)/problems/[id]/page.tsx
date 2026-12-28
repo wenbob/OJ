@@ -264,6 +264,7 @@ export default async function StudentProblemDetailPage({
             problemId={problem.id}
             refreshShellOnAccepted
             refreshOnSuccess={problemType === "objective"}
+            firstSample={samples[0]}
             sampleCount={samples.length}
           />
         </aside>

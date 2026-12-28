@@ -380,6 +380,7 @@ export async function StaffExamPracticePage({
                   problemType={selectedProblemType}
                   problemId={selectedProblem.id}
                   refreshOnSuccess
+                  firstSample={samples[0]}
                   sampleCount={samples.length}
                 />
               </aside>

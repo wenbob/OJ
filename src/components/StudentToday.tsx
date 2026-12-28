@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AcademyIllustration } from "@/components/AcademyIllustration";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { NavigationLink } from "@/components/NavigationLink";
 import { PageHeading } from "@/components/PageHeading";
@@ -70,7 +70,8 @@ export function StudentToday(props: TodayProps) {
         )}
       </div>
       <div className={tasks.examBlocked ? "" : styles.columns}>
-        <Link className={styles.focus} href={focus.href} data-testid="student-primary-action">
+        <NavigationLink className={styles.focus} contentAs="div" contentClassName={styles.focusBody}
+          href={focus.href} data-testid="student-primary-action" pendingLabel={`正在打开${focus.title}`}>
           <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
             <UiBadge tone="accent">{task ? "优先完成" : "下一步"}</UiBadge>
             <span>{focus.label}</span>
@@ -84,12 +85,13 @@ export function StudentToday(props: TodayProps) {
           </div>
           {task && (task.mode === "programming" || task.needsCorrection) && <TaskProgress task={task} />}
           <span className={styles.action}>{focus.action}<ArrowRight aria-hidden="true" size={18} /></span>
-        </Link>
+          <AcademyIllustration className={styles.focusArt} eager kind={tasks.examBlocked ? "exam" : task ? "assignment" : "practice"} />
+        </NavigationLink>
         {!tasks.examBlocked && (
           <div className={`surface ${styles.side}`}>
             {tasks.next.slice(1).map(other => <TaskLink key={other.mode} task={other} />)}
             {task && review.resume && (
-              <Link className={styles.resume} href={resumeHref(review.resume)}>
+              <NavigationLink contentAs="div" contentClassName={styles.resume} href={resumeHref(review.resume)}>
                 <span className="flex items-center gap-1 text-xs font-semibold text-steel">
                   <UiIcon kind="problem" size={15} />上次未通过的日常编程题
                 </span>
@@ -97,19 +99,19 @@ export function StudentToday(props: TodayProps) {
                 <span className="flex items-center gap-1 text-sm font-bold text-steel">
                   继续编程 <ArrowRight aria-hidden="true" size={15} />
                 </span>
-              </Link>
+              </NavigationLink>
             )}
             <div className={styles.review}>
               <NavigationLink href="/student/review" className="inline-flex items-center justify-between gap-2 text-sm font-bold">
                 <UiIcon kind="review" size={17} />错题本 <ChevronRight aria-hidden="true" size={15} />
               </NavigationLink>
               <div className={styles.counts}>
-                <Link href="/student/review?status=pending">
+                <NavigationLink href="/student/review?status=pending">
                   <strong className="data-number">{review.pendingProblemCount}</strong>待攻克
-                </Link>
-                <Link href="/student/review?status=revisit">
+                </NavigationLink>
+                <NavigationLink href="/student/review?status=revisit">
                   <strong className="data-number">{review.revisitProblemCount}</strong>建议复习
-                </Link>
+                </NavigationLink>
               </div>
             </div>
           </div>

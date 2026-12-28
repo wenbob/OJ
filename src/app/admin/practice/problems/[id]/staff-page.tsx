@@ -241,6 +241,7 @@ export async function StaffPracticeProblemPage({
                 problemType={problemType}
                 problemId={problem.id}
                 refreshOnSuccess
+                firstSample={samples[0]}
                 sampleCount={samples.length}
               />
             </aside>

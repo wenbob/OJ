@@ -1,9 +1,6 @@
-import { PageHeading } from "@/components/PageHeading";
+import { InitialContent } from "@/components/InitialContent";
+import { ProblemLibraryHeader } from "@/components/ProblemLibraryHeader";
 import { ProblemListTable } from "@/components/ProblemListTable";
-import { ProblemLibraryFilters } from "@/components/ProblemLibraryFilters";
-import { FilterLink as CategoryLink } from "@/components/FilterChip";
-
-import { Code2, ListChecks } from "lucide-react";
 import { AcademyEmptyState } from "@/components/AcademyEmptyState";
 
 import { Pagination } from "@/components/Pagination";
@@ -29,7 +26,11 @@ type PageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export default async function StudentProblemsPage({ searchParams }: PageProps) {
+export default function StudentProblemsPage(props: PageProps) {
+  return <InitialContent kind="library"><ProblemsContent {...props} /></InitialContent>;
+}
+
+async function ProblemsContent({ searchParams }: PageProps) {
   const user = await requirePageUser("student");
   const query = await searchParams;
   const queryParams = new URLSearchParams();
@@ -40,7 +41,6 @@ export default async function StudentProblemsPage({ searchParams }: PageProps) {
   const parsedFilters = readProblemListFilters(queryParams);
   const problemType = parsedFilters.problemType ?? "programming";
   const filters = { ...parsedFilters, problemType };
-  const normalizedCategory = filters.category;
   const { page, pageSize, skip } = readPaginationFromObject(
     query,
     PROBLEM_LIST_PAGE_SIZE,
@@ -97,54 +97,18 @@ export default async function StudentProblemsPage({ searchParams }: PageProps) {
 
   return (
     <>
-      <section className="surface overflow-hidden">
-        <div className="border-b border-ink-950/10 p-5">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="arena-kicker">
-                Daily Practice
-              </p>
-              <PageHeading kind="practice" className="mt-2 flex items-center gap-2">日常刷题</PageHeading>
-            </div>
-            <p className="text-sm font-semibold text-ink-600">
-              共 {total} 道题 · 当前 {problems.length} 道
-            </p>
-          </div>
-          <div className="mt-5 flex flex-wrap gap-2">
-            <CategoryLink
-              active={problemType === "programming"}
-              href={problemLibraryHref({ ...filters, problemType: "programming", category: "", difficulty: "" }, { pageSize })}
-            >
-              <Code2 aria-hidden="true" size={16} />
-              编程题
-            </CategoryLink>
-            <CategoryLink
-              active={problemType === "objective"}
-              href={problemLibraryHref({ ...filters, problemType: "objective", category: "", difficulty: "" }, { pageSize })}
-            >
-              <ListChecks aria-hidden="true" size={16} />
-              选择判断题
-            </CategoryLink>
-          </div>
-          <ProblemLibraryFilters key={currentHref} filters={filters} difficulties={allDifficulties.map((item) => item.difficulty).filter(Boolean)} pageSize={pageSize} />
-          <div className="mt-5 flex flex-wrap gap-2">
-            <CategoryLink
-              active={!normalizedCategory}
-              href={problemLibraryHref({ ...filters, category: "" }, { pageSize })}
-            >
-              全部
-            </CategoryLink>
-            {categories.map((category) => (
-              <CategoryLink
-                active={normalizedCategory === category}
-                href={problemLibraryHref({ ...filters, category }, { pageSize })}
-                key={category}
-              >
-                {category}
-              </CategoryLink>
-            ))}
-          </div>
-        </div>
+      <section className="surface collection-panel problem-library">
+        <ProblemLibraryHeader
+          title="日常刷题"
+          basePath="/student/problems"
+          filters={filters}
+          pageSize={pageSize}
+          total={total}
+          visible={problems.length}
+          categories={categories}
+          difficulties={allDifficulties.map(item => item.difficulty).filter(Boolean)}
+          currentHref={currentHref}
+        />
         <ProblemListTable
           problems={problems}
           submissionCounts={submissionCounts}

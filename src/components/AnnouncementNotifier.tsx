@@ -69,14 +69,11 @@ export function AnnouncementNotifier() {
     finally { inFlight.current = false; setPending(false); }
   }
   if (!visible || !announcement) return null;
-  return <AnnouncementModal title={announcement.title}>
-    <div className="min-h-0 flex-1 overflow-y-auto p-5" tabIndex={0}>
-      <p className="mb-4 text-xs text-steel">{new Date(announcement.publishedAt).toLocaleString("zh-CN")} · {data!.unreadCount} 条未读</p>
-      <p className="whitespace-pre-wrap break-words leading-7">{announcement.body}</p>
-    </div>
-    <footer className="shrink-0 border-t border-ink-950/10 p-4">
-      {error && <p className="mb-3 text-sm text-red-700" role="alert">{error}</p>}
-      <button className="btn btn-primary w-full" disabled={pending} onClick={() => void acknowledge()}>{pending ? "正在确认…" : "我知道了"}</button>
-    </footer>
+  return <AnnouncementModal title={announcement.title} actions={<>
+    {error && <p className="mb-3 text-sm text-red-700" role="alert">{error}</p>}
+    <button className="btn btn-primary w-full" aria-busy={pending} disabled={pending} onClick={() => void acknowledge()}>{pending ? "正在确认…" : "我知道了"}</button>
+  </>}>
+    <p className="mb-4 text-xs text-steel">{new Date(announcement.publishedAt).toLocaleString("zh-CN")} · {data!.unreadCount} 条未读</p>
+    <p className="whitespace-pre-wrap break-words leading-7">{announcement.body}</p>
   </AnnouncementModal>;
 }

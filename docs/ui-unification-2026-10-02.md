@@ -21,6 +21,16 @@
 
 题目行的未通过悬浮色为 `rgba(79,111,136,0.12)`，通过状态为淡绿色；触屏不依赖悬浮。取消了非题目普通表格行的通用位移动效，避免使不可点击条目看起来可以进入。
 
+## v2026.12.28 三端界面更新
+
+本节说明首页、题库和考试列表的现行交互。前文的发布记录对应当时的版本。
+
+- 三端首页、日常题库、考试列表、两类提交列表和天梯榜共用 [InitialContent](../src/components/InitialContent.tsx)。浏览器首次打开且等待超过 140 毫秒时，内容区出现轻量占位。站内跳转保留当前页，等待超过 100 毫秒后在点击的链接下显示进度线。正式考试答题页保留锁定布局。
+- [CollectionHeading](../src/components/CollectionHeading.tsx) 统一列表标题、总数和视图切换。[ProblemLibraryHeader](../src/components/ProblemLibraryHeader.tsx) 复用题库筛选。可用宽度不足 665 像素时，每题分行展示，题目链接与后台提交记录链接独立。分类过多时只滚动分类区。
+- [ExamSummary](../src/components/ExamSummary.tsx) 统一考试状态、题型、时长和时间。学生可见考试与历史成绩由学生页面读取。老师和管理员沿用各自的考试范围和操作入口。点击卡片空白处不会开考或改变发布状态。
+- [列表样式](../src/app/collections.css) 按内容区域宽度调整布局，后台侧栏展开和折叠都要验证。公告正文独立滚动，确认按钮保留在底部。系统开启减少动态效果后，状态文字仍然可见。
+- [三端布局回归](../e2e/site-polish.spec.ts) 覆盖 320 至 1366 像素宽度、长考试名、初次加载、窄屏导航、减少动态效果和横屏公告。站内慢跳转与题目链接行为分别见 [导航测试](../e2e/navigation-performance.spec.ts) 和 [共用交互测试](../e2e/ui-consistency.spec.ts)。
+
 ## 组件与维护入口
 
 | 用途 | 源码入口 | 约定 |
@@ -34,7 +44,7 @@
 | 样例输出对比（2026-10-07 新增） | [OutputComparison](../src/components/OutputComparison.tsx)、[outputDiff](../src/lib/outputDiff.ts) | 标准输出保持原样，程序输出差异标红；保留原始文本复制和评测允许的空白规则 |
 | 编程提交结果（2026-10-07 新增） | [ProgrammingSubmissionResult](../src/components/ProgrammingSubmissionResult.tsx) | “通过了 / 未通过”与简短原因；统计合并一行，详情由原角色路径进入 |
 | 空状态 | [AcademyEmptyState](../src/components/AcademyEmptyState.tsx) | 学生页复用插画，后台使用 `compact` 图标版；插画记录见 [素材说明](ui-assets.md) |
-| 共用样式与交互层级 | [globals.css](../src/app/globals.css) | 卡片 12px，按钮 / 输入 / 筛选 7px；长文本换行、焦点、触屏和减少动态效果统一维护 |
+| 共用样式与交互层级 | [globals.css](../src/app/globals.css) | 卡片使用 `--arena-radius`，按钮与输入框使用 `--control-radius`。长文本换行、焦点、触屏和减少动态效果统一维护 |
 
 扩大点击区域时，外层行或卡片使用 `.problem-entry`，主入口使用 `ProblemEntryLink` 的 `.problem-entry-link::after` 覆盖主体；其余链接、按钮和表单控件处于更高层，继续执行各自操作。保留原生链接语义，不嵌套链接，不使用整行 `onClick` 替代导航。链接等待超过 100ms 后显示加载反馈，减少动态效果设置继续生效。
 
