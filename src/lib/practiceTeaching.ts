@@ -12,7 +12,10 @@ export async function getPracticeApproach(studentId: number, now = new Date()) {
     orderBy: [{ startDate: "desc" }, { id: "desc" }],
     select: { level: true },
   });
-  const level = stage?.level;
+  return practiceApproachForLevel(stage?.level);
+}
+
+export function practiceApproachForLevel(level?: number | null) {
   if (level === 1) return "beginner";
   if (level === 2 || level === 3) return "walkthrough";
   if (level && level >= 4 && level <= 8) return "technical";

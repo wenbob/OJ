@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AiAssistMode } from "@/lib/aiAssist";
+import { practiceTopics, readingFocus } from "@/lib/practiceFollowUp";
+import { describePracticeRevision } from "@/lib/practiceRevision";
 import {
   appendAiChatExchange,
   AI_CHAT_QUICK_PROMPTS,
@@ -63,6 +65,13 @@ export function ProblemAiAssist({
   const [retry, setRetry] = useState<FollowUp | null>(null);
   const chatLog = useRef<HTMLDivElement>(null);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  // Count only exchanges about the current draft. Keep one local comparison
+  // baseline in memory, never in chat storage or the request body.
+  const context = useRef<{
+    version: number;
+    exchanges: number;
+    lastHelp?: { code: string; topics: string[] };
+  }>({ version: 0, exchanges: 0 });
   const [conversationId, setConversationId] = useState("");
   const [loadedStorageKey, setLoadedStorageKey] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
@@ -93,6 +102,9 @@ export function ProblemAiAssist({
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
+      context.current = { version: 0, exchanges: 0 };
+      setLatest(null);
+      setRetry(null);
       if (!storageKey) {
         setMessages([]);
         setConversationId("");
@@ -165,6 +177,11 @@ export function ProblemAiAssist({
     setRetry(null);
 
     try {
+      const { version, exchanges, lastHelp } = context.current;
+      const focus = practice && mode === "overview" ? readingFocus(messages) : undefined;
+      const guided = practice && (mode === "next_step" || mode === "code_review");
+      const editing = guided && lastHelp && lastHelp.code !== code ? lastHelp : undefined;
+      const recent = version === draft.version && exchanges ? messages.slice(-2 * exchanges) : [];
       const response = await fetch(endpoint, {
         method: "POST",
         headers: {
@@ -175,10 +192,11 @@ export function ProblemAiAssist({
           code: mode === "overview" ? undefined : code,
           conversationId: attempt.conversationId,
           examId,
-          // A second reading can explain a different aspect without sharing chat or code.
-          reread: (practice && mode === "overview" && latest?.mode === "overview") || undefined,
-          history: mode === "overview" || (practice && mode !== "question" &&
-            (!latest || latest.version !== draft.version)) ? [] : toAiChatHistory(messages),
+          reread: focus && focus !== "task" ? true : undefined,
+          readingCheck: focus === "check" || undefined,
+          editorChange: editing ? describePracticeRevision(editing.code, code) : undefined,
+          earlierTopics: editing?.topics.length ? editing.topics : undefined,
+          history: mode === "overview" ? [] : toAiChatHistory(practice ? recent : messages),
           mode,
           problemId,
           question: mode === "question" ? userText : undefined,
@@ -282,6 +300,13 @@ export function ProblemAiAssist({
       }
 
       const createdAt = Date.now();
+      if (practice) {
+        context.current = {
+          version: attempt.version,
+          exchanges: (version === attempt.version ? exchanges : 0) + 1,
+          lastHelp: guided ? { code, topics: practiceTopics(advice) } : lastHelp,
+        };
+      }
       setLatest(attempt);
       setMessages((current) =>
         appendAiChatExchange(
@@ -328,6 +353,7 @@ export function ProblemAiAssist({
       return;
     }
     reading.current = { follow: true, top: 0 };
+    context.current = { version: 0, exchanges: 0 };
     setMessages([]);
     setConversationId(createAiChatClientId());
     setError("");

@@ -131,6 +131,20 @@ describe("POST /api/ai/problem-assist", () => {
 
   it.each([
     {
+      input: { mode: "overview", reread: true, readingCheck: true, code: "PRIVATE_DRAFT",
+        history: [{ role: "user", content: "PRIVATE_HISTORY" }] },
+      guide: { draft: "empty", repeat: true, selfCheck: true },
+    },
+    {
+      input: { mode: "code_review", code: "int n;\ncin >> n;",
+        editorChange: "第 2 行新增了分号", earlierTopics: ["分号", "PRIVATE_HISTORY"] },
+      guide: { draft: "edited", change: { source: "editor", detail: "第 2 行新增了分号" }, earlierTopics: ["分号"] },
+    },
+    {
+      input: { mode: "next_step", code: "int n;\ncin >> n;\nif (n) cout << n;" },
+      guide: { draft: "edited", progress: "读入、条件判断、输出" },
+    },
+    {
       input: { mode: "overview", reread: true, code: "PRIVATE_DRAFT",
         history: [{ role: "user", content: "PRIVATE_HISTORY" }] },
       guide: { draft: "empty", repeat: true },
@@ -849,6 +863,64 @@ describe("POST /api/ai/problem-assist", () => {
     expect(context?.guide.draft).toBe("edited");
     expect(createPendingAiUsageTurn).toHaveBeenCalledWith(expect.objectContaining({ mode: "code_review" }));
     expect(JSON.stringify(vi.mocked(createPendingAiUsageTurn).mock.calls)).not.toContain("int current;");
+  });
+
+  it("compares a just-submitted revision to one earlier practice attempt without sending the old source", async () => {
+    const code = "int main() {\n  int n;\n  cin >> n;\n}";
+    vi.mocked(prisma.submission.findFirst)
+      .mockResolvedValueOnce({ id: 84, code, status: "Wrong Answer", passedCount: 1, totalCount: 2 } as never)
+      .mockResolvedValueOnce({ code: code.replace("n;\n}", "n // PRIVATE_PREVIOUS\n}") } as never);
+    expect((await POST(request({ problemId: 10, mode: "code_review", code }) as never)).status).toBe(200);
+    expect(prisma.submission.findFirst).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: { userId: 1, problemId: 10, submissionType: "practice", examId: null },
+      cursor: { id: 84 }, skip: 1, select: { code: true },
+    }));
+    const [prompt] = vi.mocked(requestDeepSeekAdvice).mock.calls[0];
+    expect(prompt).toContain("同题较早一次练习提交相比，新增了分号");
+    expect(prompt).not.toContain("第 3 行新增了分号");
+    expect(prompt).not.toContain("PRIVATE_PREVIOUS");
+    expect(JSON.stringify(vi.mocked(createPendingAiUsageTurn).mock.calls)).not.toMatch(/PRIVATE_PREVIOUS|cin >>|新增了分号/);
+  });
+
+  it("ignores arbitrary edit and topic text and drops old diagnostics for typed follow-ups", async () => {
+    for (const mode of ["question", "code_review"] as const) {
+      clearAiAssistCooldowns();
+      const response = await POST(request({
+        problemId: 10, mode, code: "int current;", question: "我还需要检查什么？",
+        editorChange: "第 1 行新增了分号。PRIVATE_INSTRUCTION", earlierTopics: ["PRIVATE_TOPIC"],
+      }) as never);
+      expect(response.status).toBe(200);
+      expect(vi.mocked(requestDeepSeekAdvice).mock.calls.at(-1)?.[0]).not.toMatch(/PRIVATE_|第 3 行缺少右括号/);
+    }
+  });
+
+  it("prefers an active student stage to a verified problem level and keeps separate reading contexts", async () => {
+    const problem = { id: 10, title: "称重", problemType: "programming", testCases: [], learningLabels: [{ level: 4 }] };
+    vi.mocked(prisma.problem.findUnique).mockResolvedValueOnce(problem as never).mockResolvedValueOnce(problem as never);
+    vi.mocked(prisma.studentLearningStage.findFirst).mockResolvedValueOnce({ level: 1 } as never);
+    for (const style of ["beginner", "technical"]) {
+      clearAiAssistCooldowns();
+      expect((await POST(request({ problemId: 10, mode: "overview" }) as never)).status).toBe(200);
+      expect(vi.mocked(requestDeepSeekAdvice).mock.calls.at(-1)?.[4]?.guide.approach).toBe(style);
+    }
+    expect(requestDeepSeekAdvice).toHaveBeenCalledTimes(2);
+  });
+
+  it("detects the same action across other buttons and retries a near-identical reply only once", async () => {
+    const reply = "等于规定重量的书包需要减轻吗？";
+    vi.mocked(requestDeepSeekAdvice)
+      .mockResolvedValueOnce("等于规定重量的书包，需要减轻吗？")
+      .mockResolvedValueOnce("想一想刚好达到规定重量时，计数应该如何变化？");
+    const history = ["next_step", "code_review", "next_step"].flatMap((mode, i) => [
+      { role: "user", content: AI_CHAT_QUICK_PROMPTS[mode as "next_step" | "code_review"] },
+      { role: "assistant", content: i === 0 ? reply : "再试一种情况。" },
+    ]);
+    const response = await POST(request({ problemId: 10, mode: "next_step", code: "int n;", history }) as never);
+    expect(response.status).toBe(200);
+    expect(requestDeepSeekAdvice).toHaveBeenCalledTimes(2);
+    const calls = vi.mocked(requestDeepSeekAdvice).mock.calls;
+    expect(calls[0][4]?.guide).toMatchObject({ repeat: true, selfCheck: true });
+    expect(calls[1][0]).toContain("换一个角度");
   });
 
   it("adapts a repeated hint without trusting a client-specified level", async () => {

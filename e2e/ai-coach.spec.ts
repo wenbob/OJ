@@ -28,7 +28,7 @@ const show = (page: Page) => button(page, "AI 学习助手").click();
 
 test("three practice actions keep the editor visible and resume a lost request in place", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  const calls: Array<{ mode: string; requestId: string; history: unknown[]; code?: string; reread?: boolean }> = [];
+  const calls: Array<{ mode: string; requestId: string; history: unknown[]; code?: string; reread?: boolean; readingCheck?: boolean }> = [];
   await page.route("**/api/ai/problem-assist", async route => {
     const body = route.request().postDataJSON();
     calls.push(body);
@@ -76,11 +76,51 @@ test("three practice actions keep the editor visible and resume a lost request i
   await expect(page.getByText("看看题目中的相等条件。7")).toBeVisible();
   expect(calls[6].history).toHaveLength(0);
   expect(calls[6].code).not.toBe(code);
+  await button(page, actions[1]).click();
+  await expect(page.getByText("看看题目中的相等条件。8")).toBeVisible();
+  expect(calls[7].history).toHaveLength(2);
+  expect(calls[7].history[1]).toMatchObject({ content: "看看题目中的相等条件。7" });
   await button(page, "题面").click();
   await show(page);
   await expect(page.getByText("看看题目中的相等条件。7")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("oj-ai-chat:v1:student-2:scope-practice:problem-101")))
     .not.toContain("独立草稿");
+});
+
+test("rereading and revising a draft send only bounded clues and the current version's conversation", async ({ page }) => {
+  const turns: Array<Record<string, unknown>> = [];
+  await page.route("**/vs/loader.js", route => route.abort());
+  await page.route("**/api/ai/problem-assist", async route => {
+    const body = route.request().postDataJSON();
+    turns.push(body);
+    await route.fulfill({ json: {
+      advice: turns.length === 1 ? "看看分号，旧版提示。" : "本题提示。" + turns.length,
+      requestId: body.requestId, conversationId: body.conversationId, remainingCooldownSeconds: 0,
+    } });
+  });
+  await openPractice(page);
+  const editor = page.getByLabel("基础代码输入");
+  await editor.fill("int main(){\n  int n = 1\n}");
+  await show(page);
+  await button(page, actions[2]).click();
+  await expect(page.getByText("看看分号，旧版提示。")).toBeVisible();
+  await editor.fill("int main(){\n  int n = 1;\n}");
+  for (const index of [0, 0, 0, 2, 1]) {
+    const count = turns.length + 1;
+    await button(page, actions[index]).click();
+    await expect(page.getByText("本题提示。" + count)).toBeVisible();
+  }
+  for (const read of turns.slice(1, 4)) {
+    expect(read.history).toEqual([]);
+    expect(read.code).toBeUndefined();
+    expect(read.editorChange).toBeUndefined();
+    expect(read.earlierTopics).toBeUndefined();
+  }
+  expect(turns[3]).toMatchObject({ reread: true, readingCheck: true });
+  expect(turns[4]).toMatchObject({ editorChange: "第 2 行新增了分号", earlierTopics: ["分号"] });
+  expect(turns[5].editorChange).toBeUndefined();
+  expect(JSON.stringify(turns.slice(1))).not.toContain("旧版提示");
+  expect(turns[5].history).toHaveLength(8);
 });
 
 test("mobile assistant has its own space, with no automatic help or follow-up buttons", async ({ page }) => {

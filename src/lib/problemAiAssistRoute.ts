@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AI_CHAT_QUICK_PROMPTS } from "./aiChat";
-import { getPracticeApproach } from "./practiceTeaching";
+import { getPracticeApproach, practiceApproachForLevel } from "./practiceTeaching";
+import { readEditorChange, readPracticeTopics } from "./practiceFollowUp";
+import { describePracticeProgress, describePracticeRevision } from "./practiceRevision";
 import {
   AI_ASSIST_MAX_ASSISTANT_MESSAGE_CHARS,
   AI_ASSIST_MAX_CODE_BYTES,
@@ -8,6 +10,7 @@ import {
   AI_ASSIST_MAX_QUESTION_CHARS,
   AI_ASSIST_MAX_USER_MESSAGE_CHARS,
   buildAiAssistPrompt,
+  repeatsPracticeAdvice,
   isAiAssistTimeoutError,
   requestAiAdvice,
   type AiAssistProviderTelemetry,
@@ -140,6 +143,7 @@ async function requestValidAiAdvice(
         ? "定位有把握时只在开头写一次真实行号，然后说一种具体情形和一个自查方法。"
         : "不用行号，不分步骤，只讲眼前的一个重点。") +
       "只用汉字、数字和中文标点。比较关系用中文词语，不出现字母、运算符、变量名、源代码、替换写法、最终答案或测试结果。";
+    if (coach.guide.change) retryInstruction += "这次略过修改经过，只核对当前版本，最多标注一个尚有问题的行号。";
   }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -159,6 +163,10 @@ async function requestValidAiAdvice(
         }, coach)
       ).trim();
       if (!advice) {
+        throw new Error("AI 这次没有返回清楚的思路，请稍后再试。");
+      }
+      if (coach?.previousReplies?.length && repeatsPracticeAdvice(advice, coach.previousReplies)) {
+        retryInstruction += "刚才的回复和对话中已有的提示相同。换一个角度，用一个具体情境问学生如何自查，不要重述之前的结论。";
         throw new Error("AI 这次没有返回清楚的思路，请稍后再试。");
       }
       return { advice, providerCallCount, telemetry };
@@ -578,6 +586,7 @@ export async function handleProblemAssist(
     prisma.problem.findUnique({
       where: { id: problemId },
       include: {
+        learningLabels: { where: { itemNumber: 0, stale: 0 }, select: { level: true }, take: 1 },
         testCases: {
           where: { isSample: true },
           orderBy: { id: "asc" },
@@ -787,20 +796,18 @@ export async function handleProblemAssist(
   const userContent = mode === "question" ? question : AI_CHAT_QUICK_PROMPTS[mode];
   const promptHistory = mode === "overview" ? [] : parsedHistory.history;
   const promptCode = mode === "overview" ? "" : code;
+  const practiceWhere = { userId: auth.user.id, problemId, submissionType: "practice", examId: null };
   const latestSubmissionRecord =
     mode === "overview"
       ? null
       : await prisma.submission.findFirst({
-          where: {
-            userId: auth.user.id,
-            problemId,
-            ...(practice
-              ? { submissionType: "practice", examId: null }
-              : { examId, submissionType: "exam" }),
+          where: practice ? practiceWhere : {
+            userId: auth.user.id, problemId, examId, submissionType: "exam",
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           select: {
-            code: guidedAction,
+            id: true,
+            code: practice,
             errorMessage: true,
             passedCount: true,
             status: true,
@@ -810,7 +817,7 @@ export async function handleProblemAssist(
   // Only compare the two versions locally. Do not send a previous submission,
   // its error, or its pass/fail status with a different draft.
   const normalizeLines = (value: string) => value.replace(/\r\n?/g, "\n");
-  const sameDraft = latestSubmissionRecord && (!guidedAction ||
+  const sameDraft = latestSubmissionRecord && (!practice ||
     (typeof latestSubmissionRecord.code === "string" &&
      normalizeLines(latestSubmissionRecord.code) === normalizeLines(promptCode)));
   const latestSubmission = sameDraft && latestSubmissionRecord
@@ -830,14 +837,39 @@ export async function handleProblemAssist(
       mode === "overview" ? "" : getDefaultCppTemplate(),
     ]);
     const empty = !promptCode.trim() || normalizeLines(promptCode).trim() === normalizeLines(template).trim();
-    const lastPrompt = promptHistory.at(-2);
+    const sameAction = promptHistory.filter((message, index) =>
+      message.role === "user" && message.content === userContent &&
+      promptHistory[index + 1]?.role === "assistant").length;
+    // Teaching staff never look up a student's stage. Use the verified problem
+    // level as the common fallback when no active student stage is available.
     guide = {
-      approach,
+      approach: approach === "plain" ? practiceApproachForLevel(problem.learningLabels?.[0]?.level) : approach,
       draft: empty ? "empty" : latestSubmission ? "submitted" : "edited",
       status: latestSubmission?.status,
-      repeat: mode === "overview" ? record.reread === true :
-        lastPrompt?.role === "user" && lastPrompt.content === userContent && promptHistory.at(-1)?.role === "assistant",
+      repeat: mode === "overview" ? record.reread === true : sameAction > 0,
+      selfCheck: mode === "overview" ? record.reread === true && record.readingCheck === true : sameAction >= 2,
     };
+    if (!empty && latestSubmission?.status !== "Accepted") {
+      if (mode === "next_step") guide.progress = describePracticeProgress(promptCode);
+      guide.earlierTopics = readPracticeTopics(record.earlierTopics);
+      // A local edit since asking for help is more relevant than an older
+      // submission. Without it, compare at most one preceding personal draft.
+      const edit = readEditorChange(record.editorChange, promptCode);
+      if (edit) {
+        guide.change = { source: "editor", detail: edit };
+      } else if (mode === "code_review" && !guide.repeat && latestSubmissionRecord) {
+        const previous = sameDraft
+          ? await prisma.submission.findFirst({
+              where: practiceWhere,
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              cursor: { id: latestSubmissionRecord.id }, skip: 1,
+              select: { code: true },
+            })
+          : latestSubmissionRecord;
+        const detail = previous?.code && describePracticeRevision(previous.code, promptCode);
+        if (detail) guide.change = { source: "practice", detail };
+      }
+    }
   }
 
   const customInstruction = await getSetting(
@@ -1016,7 +1048,12 @@ export async function handleProblemAssist(
     executeLoggedAiAssist({
       cacheKey,
       cachedAdvice,
-      coach: guide ? { mode, code: promptCode, guide } : undefined,
+      coach: guide ? {
+        mode, code: promptCode, guide,
+        previousReplies: guide.repeat && guide.status !== "Accepted"
+          ? promptHistory.filter(item => item.role === "assistant").map(item => item.content)
+          : undefined,
+      } : undefined,
       config: aiProviderConfig,
       cooldownSeconds: configuredCooldownSeconds,
       onProviderRequest,
