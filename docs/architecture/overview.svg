@@ -81,7 +81,7 @@
   <text x="1130" y="547" class="small">Exam · LearningAssignment · PointReward</text>
   <text x="1130" y="588" class="label">辅导与反馈</text>
   <text x="1130" y="613" class="small">AiConversation · Feedback / 图片 BLOB</text>
-  <text x="1130" y="647" class="tiny">隐藏测试、答案和提交代码均留在服务端</text>
+  <text x="1130" y="647" class="tiny">学生提交结果隐藏私有测试数据</text>
 
   <rect x="620" y="772" width="258" height="145" rx="20" class="zone"/>
   <rect x="639" y="789" width="220" height="34" rx="11" fill="#f6dfd1"/>
@@ -95,7 +95,7 @@
   <text x="929" y="813" class="pill">独立外部依赖</text>
   <text x="919" y="854" class="label">AI 上游服务</text>
   <text x="919" y="882" class="small">仅由服务端调用</text>
-  <text x="919" y="904" class="tiny">配置和密钥不进入浏览器</text>
+  <text x="919" y="904" class="tiny">上游密钥仅在服务端读取</text>
 
   <rect x="1210" y="773" width="348" height="144" rx="20" class="zone"/>
   <rect x="1229" y="790" width="310" height="34" rx="11" fill="#e8e4d7"/>

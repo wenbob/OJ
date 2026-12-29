@@ -44,7 +44,7 @@
   <text x="438" y="339" class="small">考试是否进行中 / 是否属于本场</text>
   <text x="438" y="367" class="small">专项任务归属、截止与题目关系</text>
   <text x="438" y="401" class="small">从 SQLite 读取题目与测试点 / 答案</text>
-  <text x="438" y="443" class="tiny">测试点与标准答案不交给浏览器</text>
+  <text x="438" y="443" class="tiny">学生提交结果隐藏测试数据与标准答案</text>
 
   <rect x="811" y="206" width="303" height="179" rx="20" class="card"/>
   <rect x="811" y="206" width="303" height="63" rx="20" fill="#f6dfd1"/><rect x="811" y="245" width="303" height="24" fill="#f6dfd1"/>
@@ -83,7 +83,7 @@
   <text x="1228" y="623" class="label">基于提交事实更新 / 统计</text>
   <text x="1228" y="657" class="small">考试：ExamRecord 计分与结果</text>
   <text x="1228" y="686" class="small">专项：Accepted 更新完成进度</text>
-  <text x="1228" y="715" class="small">天梯：唯一 AC × 10 + 奖励流水</text>
+  <text x="1228" y="715" class="small">积分 = 唯一 AC × 10 + 奖励 + 调分</text>
   <text x="1228" y="772" class="tiny">考试计分依据发布时的题目与分值快照</text>
   <text x="1228" y="798" class="tiny">数据库随生产备份保存在 /www/backups</text>
 

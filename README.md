@@ -18,15 +18,15 @@
 > [!IMPORTANT]
 > 当前架构面向低并发、单实例教学，不提供高并发竞赛容量承诺。正式使用必须启用 Docker Judge、HTTPS、强随机会话密钥和数据库备份。本文中的演示账号仅由本地初始化创建，不是线上体验账号。
 
-## 本次更新 · v2026.12.28.1
+## v2026.12.28.1 更新要点
 
 ### 三端 AI 辅导
 
 [学生](docs/student-guide.md)的日常和专项练习、[老师](docs/teacher-guide.md)和[管理员](docs/admin-guide.md)的日常刷题和考试练习共用三个按钮。
 
-- **理解题目**先解释任务，再结合样例或题中条件举例。连续点第三次，助手会提一个问题让你检查理解。讲解会参考学生已确认的学习阶段，没有阶段时可参考题目级别。
+- **理解题目**先解释任务，再结合样例或题中条件举例。连续点第三次，助手会提一个问题让你检查理解。学生练习优先参考生效中的学习阶段。没有适用阶段时，和老师、管理员一样参考题目级别。
 - **下一步提示**结合已经写出的读入、循环、条件判断和输出，给一个可以动手验证的提示。继续追问时，助手会参考当前版本已经讲过的内容。
-- **检查当前代码**优先核对上次求助后的小范围改动，也可以对比本人同题的练习提交。旧代码留在比对端，只有提交和当前版本一致时才引用评测结果。
+- **检查当前代码**优先核对上次求助后的小范围改动，也可以对比本人同题的练习提交。旧代码只在浏览器或本站服务端比对。只有最新练习提交与草稿一致时才引用其评测结果。
 
 电脑上，左侧在题面和助手之间切换，右侧保留代码。手机上，切换助手和作答区时会保留草稿和对话。考试练习保留题单，便于老师切题讲解。
 
@@ -195,15 +195,16 @@ npm run dev -- --hostname 127.0.0.1
 
 ## AI 辅导
 
-AI 是可选能力。服务端支持 DeepSeek、豆包和自定义 OpenAI-compatible 服务；管理员分别配置“编程题 AI”与“选择判断 AI”，密钥只从运行应用的 `.env` 读取：
+AI 可按需开启。本站使用 DeepSeek Flash，项目也支持豆包和自定义 OpenAI-compatible 服务。密钥只从运行应用的 `.env` 读取，未使用的服务商可留空。
 
 ```env
 DEEPSEEK_API_KEY=
+DEEPSEEK_MODEL=deepseek-flash
 ARK_API_KEY=
 AI_CUSTOM_API_KEY=
 ```
 
-只填写实际使用的服务商密钥。管理员在“系统设置”选择服务商、模型、思考模式、教学提示词和触发间隔；学生个人权限在用户管理中开通。修改环境变量后重启应用；数据库中的非敏感 AI 配置保存后生效。
+管理员在“系统设置”分别配置编程和选择判断的服务商、模型、思考模式、教学提示词和触发间隔。已保存的设置优先。上例是仓库中的默认值，部署时请核对两套配置实际使用的 Flash 模型标识。修改环境变量后重启应用。个人权限在用户管理中开通。
 
 | 入口 | 开放条件与输出 |
 | --- | --- |
@@ -211,6 +212,21 @@ AI_CUSTOM_API_KEY=
 | 学生选择判断解析 | 主开关、学生总开关、个人权限均开启，且当前大题已有一次日常提交；可按小题查看数据库标准答案和解析 |
 | 正式考试中的客观题 AI | 不开放；账号有有效进行中正式考试时，在其他页面也不能绕过限制 |
 | 老师与管理员后台 AI | 编程助手使用后台开关，客观题解析遵守客观题主开关，并校验资源权限；后台调用不混入学生 AI 使用统计 |
+
+### 练习助手如何使用草稿
+
+学生日常、专项和后台日常、考试练习共用以下逻辑。学生正式考试单独校验，服务端先查账号的全部进行中考试，不能靠省略 `examId` 转回日常练习。老师只能进入自己负责的考试。
+
+| 操作 | 发给模型的内容与限制 |
+| --- | --- |
+| 理解题目 | 题面、公开样例和讲解要求。连续点击时由 `reread` 和 `readingCheck` 区分任务、示例和自查，不附草稿、提交或对话历史 |
+| 下一步提示 | 结合当前草稿和已写出的语句给一步提示，不标行号。空稿和默认模板从起步提示开始 |
+| 检查当前代码 | 聚焦一个可核实的问题，最多指向当前草稿的一处非空行。优先核对上次求助后的改动。没有可用的编辑摘要时，首次检查可在本站比对本人同题的一份历史练习提交 |
+| 输入问题追问 | 可携带当前代码。浏览器仅保留 20 条消息，练习请求只带当前页面同版草稿的至多 12 条。改稿或刷新后，显示的旧对话不会自动变成新版上下文 |
+
+- 练习请求只在最新提交与当前草稿统一换行后完全相同时引用脱敏评测结果。后台考试练习按考试隔离草稿和对话，代码比对仍只查本人同题的练习提交。
+- `editorChange` 只接受限定格式的短摘要，`earlierTopics` 最多保留三个预设主题。旧源码、旧报错和上版诊断不作为新版事实发送给模型。学生的学习阶段用于选择讲解方式，后台练习不查询学生阶段。
+- 实现见[修改摘要](src/lib/practiceRevision.ts)、[追问上下文](src/lib/practiceFollowUp.ts)与[讲解方式](src/lib/practiceTeaching.ts)。回归用例见[学生练习](e2e/ai-coach.spec.ts)和[后台练习](e2e/staff-assistant.spec.ts)。
 
 ### 流式响应是怎样实现的
 
@@ -228,7 +244,7 @@ AI_CUSTOM_API_KEY=
 
 想学习实现，可按顺序阅读：[前端请求与显示](src/components/ProblemAiAssist.tsx) → [路由与流式响应](src/lib/problemAiAssistRoute.ts) → [内容检查](src/lib/aiAssist.ts) → [SSE 编码与解析](src/lib/aiAssistStream.ts)。
 
-审计保存学生可见问答与用量统计，不保存代码快照、完整 Prompt、内部推理、密钥或请求头。详细配置见 [管理员手册](docs/admin-guide.md)。
+编程审计保存使用者可见问答与用量统计，不保存代码快照、完整 Prompt、内部推理、密钥或请求头。详细配置见 [管理员手册](docs/admin-guide.md)。
 
 ## 开发者导航
 
@@ -291,7 +307,7 @@ AI_CUSTOM_API_KEY=
 | `ObjectivePractice` / `ObjectivePracticeItem` / `ObjectivePracticeRecipient` / `ObjectivePracticeAttempt` | 客观题任务、小题、接收人及作答 |
 | `ExamAudience` / `ExamAudienceMember` | 定向考试范围及名单 |
 | `LearningInsightSnapshot` | 按学生与周期缓存的学情摘要 |
-| `AiConversation` / `AiConversationTurn` | 学生可见 AI 对话、幂等标识与调用统计 |
+| `AiConversation` / `AiConversationTurn` | 可见问答、幂等标识与调用统计，后台编程练习不计入学生看板 |
 | `ObjectiveAiExplanation` | 跨角色共享的逐小题解析缓存 |
 | `SystemSetting` | 站点、AI、Judge 默认值、抽奖范围、独立段位门槛配置及备案配置 |
 | `RewardDraw` / `RewardChallenge` / `PointReward` | 首次通过机会、抽奖后 24 小时接受期限、接受后独立 24 小时挑战与幂等奖励流水 |
@@ -314,6 +330,8 @@ AI_CUSTOM_API_KEY=
 | 题库筛选 | `GET /api/problems`、管理员专用 `GET /api/admin/problems` 支持 `q`（题名包含或数字题号）、`difficulty`、`completion=all/accepted/unaccepted`，与题型、分类、分页组合；通过状态读取当前账号全部历史 Accepted；老师与管理员题目练习使用相同服务端筛选 |
 | 编程试运行 | `POST /api/problems/[id]/run` |
 | 学生 AI | `POST /api/ai/problem-assist`、`POST /api/problems/[id]/objective-explanation` |
+| 后台编程和选择判断 | `POST /api/admin/problems/[id]/programming-assist`、`POST /api/admin/problems/[id]/objective-explanation` |
+| 学情摘要 | `POST /api/admin/learning/insight` |
 | 学生考试 | `/api/exams/*`，包括开始、答题、交卷和超时结算 |
 | 题目、用户与考试管理 | `/api/admin/problems/*`、`/api/admin/users/*`、`/api/admin/exams/*` |
 | 学情、专项、客观任务与定向组卷 | `/api/admin/learning/*` |
@@ -376,8 +394,8 @@ E2E 的 Windows 配置使用已安装的 Google Chrome；macOS / Linux 首次运
 | SQLite + 进程内队列，等待任务不持久化 | 先测清课堂容量；多实例部署前处理队列、限流和数据并发 |
 | 健康接口只检查应用配置与数据库查询 | 接入队列指标、评测耗时、错误率与告警 |
 | 已有测试脚本，未接入仓库 CI | 自动运行质量检查，并验证迁移与初始化 SQL 一致性 |
-| 已有备份脚本与恢复手册 | 一致性备份、异地副本与隔离恢复演练 |
-| 已有个人学情与作业，尚无独立班级模型 | 按教学需求增加班级管理、成绩导出与题目标签 |
+| 已有本地备份脚本和生产一致性备份步骤 | 自动核验备份、异地副本与定期隔离恢复演练 |
+| 已有个人学情、题目标签与作业，尚无独立班级模型 | 按教学需求补充班级管理与成绩导出 |
 | Docker 提供基础隔离，未验证高风险公网竞赛场景 | 独立评测 Worker 与进一步沙箱隔离 |
 
 ## 文档与参与

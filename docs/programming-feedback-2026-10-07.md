@@ -1,8 +1,13 @@
-# 编程反馈简化与验证
+# 三端编程反馈与验证
 
-2026-10-07 在现有纸色、钢蓝和黏土橙风格下，简化三端公开样例对比和编程提交结果，让学生先看懂哪里有问题、题目是否通过。
+学生、老师和管理员共用编程结果区。页面切换与操作步骤见[学生指南](student-guide.md)、[老师指南](teacher-guide.md)和[管理员手册](admin-guide.md)。文末的测试数字与截图对应 2026-10-07 的发布，详情见[当次发布记录](ops-review-2026-10-07-programming-feedback.md)。
 
-状态：2026-10-07 已部署到 `https://botcode.work`，应用源码为 `79ba0214a58acfca55c0c1a7b248354b0f887e80`。Linux 发布包、备份、线上验证与 Git 保存范围见 [发布记录](ops-review-2026-10-07-programming-feedback.md)。
+## 结果区操作
+
+- 自测优先展开第一组不匹配的公开样例，输出预览滚到首处可见差异附近，编辑器与页面保持原位。
+- 点击标题可折叠或展开结果，放大后按 Esc 还原。处于专注模式时，再按一次 Esc 退出专注。
+- 请求期间改了代码，结果会标注“修改前的代码”。正式提交后，较早的自测结果不能覆盖提交反馈。
+- 仅练习草稿、服务端返回 `firstAccepted` 且未开启减少动态效果时播放首次通过动效。图片直接加载 `/ac-success.png`，解码失败或超时改用文字。奖励资格由服务端独立判定。
 
 ## 界面约定
 
@@ -23,12 +28,13 @@
 | `Time Limit Exceeded` | 红色“未通过”，注明“运行超时” |
 | 未知状态 | 中性“结果待确认”，提示查看提交记录 |
 
-卡片只接收状态、统计和详情地址，不展示错误原文、测试输入或输出。详细编译信息及有权读取的测试数据保留在原提交详情页；学生隐藏测试继续由服务端脱敏。通过动效、奖励、任务进度、考试保护、权限和计分保持原行为；选择判断题继续使用逐题反馈。
+卡片只接收状态、统计和详情地址，不展示错误原文、测试输入或输出。详细编译信息及有权读取的测试数据保留在原提交详情页；学生隐藏测试继续由服务端脱敏。选择判断题使用独立的逐题反馈。
 
 ## 源码与检查入口
 
 | 用途 | 入口 |
 | --- | --- |
+| 结果区、改稿和交互验证 | [ProgrammingFeedback](../src/components/ProgrammingFeedback.tsx)、[practice-feedback.spec.ts](../e2e/practice-feedback.spec.ts) |
 | 试运行与对比接入 | [ProblemRunPanel](../src/components/ProblemRunPanel.tsx)、[OutputComparison](../src/components/OutputComparison.tsx) |
 | 归一化、截断与原始位置映射 | [cppRun](../src/lib/cppRun.ts)、[outputDiff](../src/lib/outputDiff.ts) |
 | 提交卡片与原流程接入 | [ProgrammingSubmissionResult](../src/components/ProgrammingSubmissionResult.tsx)、[ProblemSubmitForm](../src/components/ProblemSubmitForm.tsx) |
