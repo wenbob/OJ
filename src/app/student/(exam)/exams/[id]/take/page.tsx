@@ -206,7 +206,7 @@ export default async function StudentExamTakePage({
             />
             {exam.examType === "objective" ? (
               <span className="border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
-                切题自动暂存，“提交答案”会交整张试卷。超时按服务器已保存的答案计分。
+                切题自动暂存。检查并交卷后还需确认。{exam.durationMin ? "超时按已保存的答案计分。" : ""}
               </span>
             ) : (
               <ExamSubmitButton examId={exam.id} />

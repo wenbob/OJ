@@ -40,7 +40,7 @@ async function ExamsContent({ searchParams }: PageProps) {
         {exams.map(exam => {
           const status = exam.records[0]?.status;
           return (
-            <div className="surface exam-row" key={exam.id}>
+            <div className={`surface exam-row ${status === "in_progress" ? "border-l-4 border-l-steel bg-sky-50/50" : ""}`} key={exam.id}>
               <ExamSummary title={exam.title} examType={exam.examType}
                 status={status ?? "available"} description={exam.description}
                 problemCount={exam._count.problems} durationMin={exam.durationMin}

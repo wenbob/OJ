@@ -211,7 +211,7 @@ test("critical student, exam, AI, Judge, and administrator boundaries", async ({
     await page.route("**/api/exams/202/submit*", (route) => route.abort());
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "交卷", exact: true }).click();
-    await expect(page.getByText(/网络异常，交卷失败/)).toBeVisible();
+    await expect(page.getByText(/网络异常，未确认交卷结果/)).toBeVisible();
     await expect(
       page.getByRole("button", { name: "交卷", exact: true }),
     ).toBeEnabled();

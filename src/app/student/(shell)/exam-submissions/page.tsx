@@ -1,3 +1,4 @@
+import "@/components/recordTable.css";
 import { InitialContent } from "@/components/InitialContent";
 import { AcademyEmptyState } from "@/components/AcademyEmptyState";
 import { PageHeading } from "@/components/PageHeading";
@@ -73,7 +74,7 @@ async function ExamSubmissionsContent({ searchParams }: PageProps) {
             查看日常提交
           </Link>
         </div>
-        <div className="overflow-x-auto">
+        <div className="record-table overflow-x-auto">
           <table className="w-full min-w-[1080px] border-collapse">
             <thead>
               <tr className="border-b border-ink-950/10 bg-white/55 text-left">
@@ -90,8 +91,8 @@ async function ExamSubmissionsContent({ searchParams }: PageProps) {
             <tbody>
               {submissions.map((submission) => (
                 <tr className="border-b border-ink-950/10" key={submission.id}>
-                  <td className="px-5 py-4 text-sm font-black">{submission.id}</td>
-                  <td className="px-5 py-4 font-black">
+                  <td data-label="ID" className="px-5 py-4 text-sm font-black">{submission.id}</td>
+                  <td data-label="考试" className="px-5 py-4 font-black">
                     {submission.exam ? (
                       <Link
                         className="hover:text-steel"
@@ -103,7 +104,7 @@ async function ExamSubmissionsContent({ searchParams }: PageProps) {
                       "历史考试关联缺失"
                     )}
                   </td>
-                  <td className="px-5 py-4 font-black">
+                  <td data-label="题目" className="px-5 py-4 font-black">
                     {submission.exam ? (
                       <Link
                         className="hover:text-steel"
@@ -117,19 +118,19 @@ async function ExamSubmissionsContent({ searchParams }: PageProps) {
                       submission.problem.title
                     )}
                   </td>
-                  <td className="px-5 py-4">
+                  <td data-label="状态" className="px-5 py-4">
                     <StatusBadge status={submission.status} />
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="测试点" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {submission.passedCount}/{submission.totalCount}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="运行时间" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {formatRuntime(submission.runtimeMs)}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="提交时间" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {formatDate(submission.createdAt)}
                   </td>
-                  <td className="px-5 py-4 text-right">
+                  <td data-label="操作" className="px-5 py-4 text-right">
                     <div className="flex justify-end gap-2">
                       <CopyCodeButton
                         endpoint={`/api/submissions/${submission.id}`}

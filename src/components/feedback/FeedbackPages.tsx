@@ -83,7 +83,7 @@ export async function FeedbackListPage({ role, searchParams }: { role: Role; sea
               <span className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-ink-600">
                 {isAdmin && <span className="break-all">{item.authorUsername} · {item.authorRole === "teacher" ? "老师" : "学生"}</span>}
                 <time dateTime={item.createdAt.toISOString()}>{formatDate(item.createdAt)}</time>
-                <span>{item._count.attachments} 张截图 · {item._count.replies} 条回复</span>
+                <span className="tabular-nums">{item._count.attachments} 张截图 · <strong className="text-steel">{item._count.replies} 条回复</strong></span>
               </span>
             </NavigationLink>
           </li>)}
@@ -114,11 +114,11 @@ export async function FeedbackDetailPage({ role, params }: { role: Role; params:
       <p className="mt-3 break-all text-sm text-ink-600">{feedback.authorUsername} · {feedback.authorRole === "teacher" ? "老师" : "学生"} · {formatDate(feedback.createdAt)}</p>
       <div className="mt-6 whitespace-pre-wrap break-words border-t border-ink-950/10 pt-5 leading-8 [overflow-wrap:anywhere]">{feedback.content}</div>
       {feedback.attachments.length > 0 && <section className="mt-6" aria-labelledby="feedback-images-title">
-        <h2 id="feedback-images-title" className="text-sm font-bold">截图（点击查看大图）</h2>
+        <h2 id="feedback-images-title" className="text-sm font-bold">截图（在新窗口查看大图）</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           {feedback.attachments.map((attachment, index) => {
             const url = `/api/feedback/${feedback.id}/attachments/${attachment.id}`;
-            return <a key={attachment.id} href={url} target="_blank" rel="noopener noreferrer" className="block border border-ink-950/10 p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-steel" aria-label={`查看截图 ${index + 1}（新窗口）`}>
+            return <a key={attachment.id} href={url} target="_blank" rel="noopener noreferrer" className="block rounded-lg border border-ink-950/10 p-2 transition-colors hover:border-steel focus-visible:outline focus-visible:outline-2 focus-visible:outline-steel" aria-label={`查看截图 ${index + 1}（新窗口）`}>
               <div className="relative h-40 w-full">
                 <Image unoptimized fill sizes="(max-width: 640px) 100vw, 280px" src={url} alt={`反馈截图 ${index + 1}`} className="object-contain" />
               </div>

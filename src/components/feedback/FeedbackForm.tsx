@@ -1,7 +1,9 @@
 "use client";
 
+import { ActionButton, ActionStatus } from "@/components/ActionButton";
+
 import Image from "next/image";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { FEEDBACK_IMAGE_TYPES, FEEDBACK_LIMITS } from "@/lib/feedbackShared";
 
@@ -14,7 +16,9 @@ export function FeedbackForm({ basePath }: { basePath: string }) {
   const [screenshots, setScreenshots] = useState<Screenshot[]>([]);
   const urls = useRef(new Set<string>());
   const sending = useRef(false);
-  const [pending, setPending] = useState(false);
+  const [navigating, navigate] = useTransition();
+  const [posting, setPending] = useState(false);
+  const pending = posting || navigating;
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -41,7 +45,7 @@ export function FeedbackForm({ basePath }: { basePath: string }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending.current) return;
+    if (sending.current || pending) return;
     sending.current = true;
     setPending(true);
     setError("");
@@ -54,8 +58,10 @@ export function FeedbackForm({ basePath }: { basePath: string }) {
       const data = await response.json();
       if (!response.ok) { setError(data.error || "提交失败，请稍后重试"); return; }
       if (!Number.isSafeInteger(data.id) || data.id <= 0) throw new Error("Invalid response");
-      router.push(`${basePath}/${data.id}`);
-      router.refresh();
+      navigate(() => {
+        router.push(`${basePath}/${data.id}`);
+        router.refresh();
+      });
     } catch {
       setError("网络异常或等待超时，内容已保留。请先检查“我的反馈”是否已提交，再尝试重试。");
     } finally {
@@ -80,7 +86,7 @@ export function FeedbackForm({ basePath }: { basePath: string }) {
           </div>
           <label className="block text-sm font-bold text-ink-800">
             截图（可选）
-            <input className="mt-2 block w-full max-w-full text-sm file:mr-3 file:border-0 file:bg-ink-950 file:px-3 file:py-3 file:text-white" type="file" accept={FEEDBACK_IMAGE_TYPES.join(",")} multiple aria-describedby="feedback-file-help" onChange={(event) => {
+            <input className="mt-2 block w-full max-w-full text-sm file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-steel file:px-3 file:py-3 file:text-white" type="file" accept={FEEDBACK_IMAGE_TYPES.join(",")} multiple aria-describedby="feedback-file-help" onChange={(event) => {
               addFiles(Array.from(event.target.files ?? []));
               event.target.value = "";
             }} />
@@ -97,9 +103,12 @@ export function FeedbackForm({ basePath }: { basePath: string }) {
               }}>移除</button>
             </li>)}
           </ul>}
-          <button className="btn btn-primary min-h-11" type="submit">{pending ? "正在提交…" : "提交反馈"}</button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs tabular-nums text-ink-600">描述 {content.length} / {FEEDBACK_LIMITS.content} 字 · 截图 {screenshots.length} / 3 张</span>
+            <ActionButton type="submit" busy={pending} busyLabel="正在提交">提交反馈</ActionButton>
+          </div>
         </fieldset>
-        {error && <p role="alert" className="mt-4 text-sm leading-6 text-red-700">{error}</p>}
+        {error && <ActionStatus state="warning">{error}</ActionStatus>}
       </form>
     </section>
   );

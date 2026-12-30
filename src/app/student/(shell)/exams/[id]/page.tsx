@@ -67,11 +67,17 @@ export default async function StudentExamDetailPage({ params }: PageProps) {
           </div>
           <div className="border border-ink-950/10 bg-white/65 px-4 py-3 text-sm font-bold text-ink-700">
             <span className="inline-flex items-center gap-2">
-              <Timer size={16} />
-              {exam.durationMin ? `${exam.durationMin} 分钟` : "不限时"}
+              <Timer size={16} aria-hidden />
+              {exam.durationMin ? `${exam.durationMin} 分钟` : "不限时"} · 共 {exam.problems.length} {exam.examType === "objective" ? "组" : "题"}
             </span>
           </div>
         </div>
+        {exam.status === "published" && !exam.archivedAt && (!examRecord || examRecord.status === "in_progress") && (
+          <p className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
+            {examRecord ? "考试进行中，请返回作答。" : "查看详情不会开始考试。"}
+            进入作答页后，刷新、关闭或离开考试会触发交卷。切换题目和浏览器标签不交卷。
+          </p>
+        )}
         <div className="mt-6 flex flex-wrap gap-3">
           {!exam.archivedAt && exam.status === "published" ? (
             <StartExamButton
@@ -104,7 +110,7 @@ export default async function StudentExamDetailPage({ params }: PageProps) {
                 第 {index + 1} 题
               </span>
               <div>
-                <h3 className="font-black">{item.problem.title}</h3>
+                <h3 className="font-black">{item.snapshotTitle ?? item.problem.title}</h3>
                 <p className="mt-1 text-sm font-semibold text-ink-600">
                   {item.problem.category || "未分类"} / {item.problem.difficulty}
                 </p>

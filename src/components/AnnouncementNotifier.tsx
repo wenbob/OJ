@@ -1,5 +1,7 @@
 "use client";
 
+import { ActionButton } from "@/components/ActionButton";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { AnnouncementModal } from "./AnnouncementModal";
@@ -71,7 +73,7 @@ export function AnnouncementNotifier() {
   if (!visible || !announcement) return null;
   return <AnnouncementModal title={announcement.title} actions={<>
     {error && <p className="mb-3 text-sm text-red-700" role="alert">{error}</p>}
-    <button className="btn btn-primary w-full" aria-busy={pending} disabled={pending} onClick={() => void acknowledge()}>{pending ? "正在确认…" : "我知道了"}</button>
+    <ActionButton className="w-full" busy={pending} busyLabel="正在确认" onClick={() => void acknowledge()}>我知道了</ActionButton>
   </>}>
     <p className="mb-4 text-xs text-steel">{new Date(announcement.publishedAt).toLocaleString("zh-CN")} · {data!.unreadCount} 条未读</p>
     <p className="whitespace-pre-wrap break-words leading-7">{announcement.body}</p>

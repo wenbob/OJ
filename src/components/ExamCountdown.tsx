@@ -115,7 +115,8 @@ export function ExamCountdown({
   return (
     <div
       aria-live="off"
-      className="border border-ink-950/10 bg-white/65 px-4 py-3 text-sm font-bold text-ink-700"
+      role="timer"
+      className={`rounded-lg border px-4 py-3 text-sm font-bold tabular-nums ${remainingMs !== null && remainingMs <= 300_000 ? "border-amber-300 bg-amber-50 text-amber-900" : "border-ink-950/10 bg-white/65 text-ink-700"}`}
     >
       剩余时间：{remainingMs === null ? "--:--" : formatRemaining(remainingMs)}
       {error ? (

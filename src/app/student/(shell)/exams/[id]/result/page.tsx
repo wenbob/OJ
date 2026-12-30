@@ -4,6 +4,7 @@ import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import { ObjectiveSubmissionBreakdown } from "@/components/ObjectiveSubmissionBreakdown";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
+import "@/components/recordTable.css";
 import { StatusBadge } from "@/components/StatusBadge";
 import { requirePageUser } from "@/lib/auth";
 import {
@@ -78,6 +79,7 @@ export default async function StudentExamResultPage({ params }: PageProps) {
           },
         })
       : [];
+  const recordStatus = record.status === "submitted" ? "已交卷" : record.status === "expired" ? "已超时" : "进行中";
   const reviewSubmissionById = new Map(
     reviewSubmissions.map((submission) => [submission.id, submission]),
   );
@@ -99,17 +101,17 @@ export default async function StudentExamResultPage({ params }: PageProps) {
               {exam.description || "暂无考试说明"}
             </p>
           </div>
-          <div className="text-right">
-            <StatusBadge status={record.status} />
-            <p className="mt-3 text-4xl font-black text-steel">
+          <div className="rounded-xl bg-steel/5 p-4 text-right tabular-nums">
+            <StatusBadge status={record.status} label={recordStatus} />
+            <p className="mt-3 text-4xl font-black text-steel" aria-label={isFinished ? `总分 ${score.totalScore} 分` : "等待交卷"}>
               {isFinished ? score.totalScore : "-"} 分
             </p>
           </div>
         </div>
 
         <dl className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <InfoItem label="考试状态" value={exam.status} />
-          <InfoItem label="记录状态" value={record.status} />
+          <InfoItem label="考试状态" value={exam.archivedAt ? "已归档" : exam.status === "ended" ? "已结束" : "已发布"} />
+          <InfoItem label="记录状态" value={recordStatus} />
           <InfoItem label="开始时间" value={formatDate(record.startedAt)} />
           <InfoItem
             label="交卷时间"
@@ -137,7 +139,7 @@ export default async function StudentExamResultPage({ params }: PageProps) {
         <div className="border-b border-ink-950/10 p-5">
           <h2 className="text-xl font-black">每题结果</h2>
         </div>
-        <div className="overflow-x-auto">
+        <div className="record-table record-results overflow-x-auto">
           <table className="w-full min-w-[780px] border-collapse">
             <thead>
               <tr className="border-b border-ink-950/10 bg-white/55 text-left">
@@ -162,17 +164,17 @@ export default async function StudentExamResultPage({ params }: PageProps) {
                 return (
                   <Fragment key={item.problemId}>
                     <tr className="border-b border-ink-950/10">
-                      <td className="px-5 py-4 font-black">{item.title}</td>
-                      <td className="px-5 py-4">
+                      <td data-label="题目" className="px-5 py-4 font-black">{item.title}</td>
+                      <td data-label="最高状态" className="px-5 py-4">
                         <StatusBadge status={item.bestStatus} />
                       </td>
-                      <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                      <td data-label="得分" className="px-5 py-4 text-sm font-semibold text-ink-700">
                         {item.score}
                       </td>
-                      <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                      <td data-label="满分" className="px-5 py-4 text-sm font-semibold text-ink-700">
                         {item.maxScore}
                       </td>
-                      <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                      <td data-label="提交次数" className="px-5 py-4 text-sm font-semibold text-ink-700">
                         {item.submissionCount}
                       </td>
                     </tr>
@@ -199,11 +201,11 @@ export default async function StudentExamResultPage({ params }: PageProps) {
 
 function InfoItem({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="border border-ink-950/10 bg-white/60 p-3">
+    <div className="rounded-lg border border-ink-950/10 bg-white/60 p-3">
       <dt className="text-xs font-black uppercase tracking-[0.12em] text-ink-600">
         {label}
       </dt>
-      <dd className="mt-2 text-sm font-bold text-ink-950">{value}</dd>
+      <dd className="mt-2 text-sm font-bold tabular-nums text-ink-950">{value}</dd>
     </div>
   );
 }
