@@ -80,19 +80,15 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
     <>
       <section className="surface overflow-hidden">
         <div className="grid lg:grid-cols-[1.15fr_0.85fr]">
-          <div className="relative overflow-hidden p-6 md:p-9">
-            <div className="absolute -right-16 -top-20 h-52 w-52 rounded-full border-[34px] border-clay/5" />
-            <div className="relative">
-              <p className="arena-kicker">Learning Review</p>
-              <div className="arena-rule mt-3" />
-              <PageHeading kind="review" size="hero" className="mt-5 tracking-tight text-ink-950">
+          <div className="min-w-0 p-5 md:p-6">
+              <PageHeading kind="review" className="text-ink-950">
                 错题本与薄弱知识点
               </PageHeading>
-              <p className="mt-4 max-w-2xl text-sm font-semibold leading-7 text-ink-600 md:text-base">
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-600">
                 日常和考试按整题统计，选择判断按整组统计。曾通过、最近一次未通过的题会标为“建议复习”，历史通过和积分保留。小题记录可在做题档案中查看。
               </p>
-              <div className="mt-6 flex flex-wrap gap-3">
-                <Link className="btn btn-primary" href={reviewHref({ status: "pending" })}>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Link className="btn btn-primary" href={reviewHref({ status: "pending", category: selectedCategory, problemType: selectedType }) + "#review-list-heading"}>
                   <Target size={17} />
                   优先处理待攻克
                   <ArrowRight size={16} />
@@ -108,14 +104,13 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                   继续挑战新题
                 </Link>
               </div>
-            </div>
           </div>
 
           <div className="scoreboard-strip grid grid-cols-2 content-center">
             <ReviewStat label="待攻克" value={summary.pendingProblemCount} />
+            <ReviewStat label="建议复习" value={summary.revisitProblemCount} />
             <ReviewStat label="已攻克" value={summary.conqueredProblemCount} />
             <ReviewStat label="曾经出错" value={summary.mistakeProblemCount} />
-            <ReviewStat label="建议复习" value={summary.revisitProblemCount} />
           </div>
         </div>
       </section>
@@ -123,8 +118,7 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
       <section className="mt-7" aria-labelledby="weak-category-heading">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="arena-kicker">Weak Knowledge</p>
-            <h2 className="mt-1 text-2xl font-black text-ink-950" id="weak-category-heading">
+            <h2 className="text-xl font-bold text-ink-950" id="weak-category-heading">
               薄弱知识点
             </h2>
           </div>
@@ -148,7 +142,7 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
               >
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-[10px] font-black uppercase tracking-[0.14em] text-clay">
-                    Weak Point {String(index + 1).padStart(2, "0")}
+                    知识点 {String(index + 1).padStart(2, "0")}
                   </p>
                   <span className="data-number text-xl font-black text-steel">
                     {category.passRatePercent}%
@@ -185,8 +179,7 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
         <div className="border-b border-ink-950/10 p-5 md:p-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="arena-kicker">Mistake Book</p>
-              <h2 className="mt-1 text-2xl font-black text-ink-950" id="review-list-heading">
+              <h2 className="scroll-mt-24 text-xl font-bold text-ink-950" id="review-list-heading">
                 错题清单
               </h2>
             </div>
@@ -195,7 +188,7 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
             </p>
           </div>
 
-          <div className="mt-5 flex flex-wrap gap-2">
+          <nav aria-label="错题状态" className="mt-4 flex flex-wrap gap-2">
             {(["all", "pending", "revisit", "conquered"] as const).map((status) => (
               <FilterLink
                 key={status}
@@ -207,7 +200,13 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                 {statusLabels[status]}
               </FilterLink>
             ))}
-          </div>
+          </nav>
+          {selectedStatus !== "all" && (
+            <p role="status" className="mt-3 rounded-md bg-[var(--arena-info-bg)] px-3 py-2 text-sm text-steel">
+              <strong className="mr-2">{statusLabels[selectedStatus]} · {pagination.total} 题</strong>
+              {selectedStatus === "pending" ? "还未通过，先从上次提交继续。" : selectedStatus === "revisit" ? "曾经通过，最近一次未通过，历史积分保留。" : "最近一次已通过，可以回看解法。"}
+            </p>
+          )}
 
           {weakCategories.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2">
@@ -275,13 +274,14 @@ export default async function StudentReviewPage({ searchParams }: PageProps) {
                     </time>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <ProblemEntryLink aria-describedby={`review-problem-title-${entry.problemId}`} className="btn btn-primary min-h-0 px-3 py-2 text-xs" href={continueHref}>
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-3">
+                    <ProblemEntryLink aria-describedby={`review-problem-title-${entry.problemId}`} className="btn btn-secondary" href={continueHref}>
                       <RotateCcw size={16} />
                       {entry.resumeSubmissionId ? (entry.problemType === "objective" ? "继续作答" : "继续编程") : "重新挑战"}
                     </ProblemEntryLink>
                     <Link
-                      className="btn btn-secondary min-h-0 px-3 py-2 text-xs"
+                      className="inline-flex min-h-11 items-center px-2 text-sm font-semibold text-steel underline-offset-4 hover:underline"
+                      aria-describedby={`review-problem-title-${entry.problemId}`}
                       href={`/student/submissions/${entry.latestSubmissionId}`}
                     >
                       查看最近提交

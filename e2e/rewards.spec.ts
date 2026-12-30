@@ -14,7 +14,7 @@ test("first Accepted artwork, persistent draw, double challenge and mobile rewar
   await expect(page).toHaveURL(/\/student$/);
   for (const id of [110, 111]) await seedBrowserDraft(page, { userId: 5, role: "student", scope: "practice" }, "objective", id, "A");
   await page.goto("/student/problems/110");
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await page.getByRole("button", { name: "提交本题答案", exact: true }).click();
   await expect(page.getByLabel("通过此题提示", { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog", { name: "通过奖励" })).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "通过奖励" })).toBeVisible();
@@ -41,7 +41,7 @@ test("first Accepted artwork, persistent draw, double challenge and mobile rewar
   await page.goto("/student");
   await expect(page.getByRole("link", { name: "进入挑战题" })).toBeVisible();
   await page.getByRole("link", { name: "进入挑战题" }).click();
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await page.getByRole("button", { name: "提交本题答案", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "通过奖励" })).toBeVisible();
   await expect(page.getByText(`翻倍挑战成功！已额外获得 ${amount} 积分。`)).toBeVisible();
   await expect(page.getByRole("button", { name: "开始抽奖" })).toBeVisible();
@@ -85,7 +85,7 @@ test("offer countdown expires live, accepted challenge has its own deadline and 
     await expect(page).toHaveURL(/\/student$/);
     await seedBrowserDraft(page, { userId: 7, role: "student", scope: "practice" }, "objective", 114, "A");
     await page.goto("/student/problems/114");
-    await page.getByRole("button", { name: "提交答案", exact: true }).click();
+    await page.getByRole("button", { name: "提交本题答案", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "通过奖励" });
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "开始抽奖" }).click();

@@ -45,14 +45,27 @@ async function HomeContent() {
     learningReview.pendingProblemCount && `${learningReview.pendingProblemCount} 道待攻克`,
     learningReview.revisitProblemCount && `${learningReview.revisitProblemCount} 道建议复习`,
   ].filter(Boolean).join(" · ");
+  const latestLink = latest ? (
+    <NavigationLink className="training-latest" contentAs="div" contentClassName="training-latest-content" href={`/student/submissions/${latest.id}`}>
+      <UiIcon kind="submission" size={16} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold" title={latest.problem.title}>{latest.problem.title}</span>
+        <span className="text-xs text-ink-600">最近一次 · {latest.submissionType === "exam" ? "考试" : "日常"} · {formatHomeDate(latest.createdAt)}</span>
+      </span>
+      <StatusBadge status={latest.status} /><ArrowRight aria-hidden="true" size={15} />
+    </NavigationLink>
+  ) : null;
   return (
     <>
       <StudentAssignmentReminderModal assignments={assignmentData.reminderItems} studentId={user.id} />
-      <StudentToday tasks={assignmentData} review={learningReview} problemCount={problemCount} />
-      <section aria-label="我的段位与天梯前三名" className="training-home-grid">
-        <StudentChallenge currentRanking={currentRanking} problemCount={problemCount} tiers={ladderSettings.tiers} />
-        <HomePodium currentUserId={user.id} rankings={rankings.slice(0, 3)} />
-      </section>
+      <StudentToday
+        tasks={assignmentData}
+        review={learningReview}
+        problemCount={problemCount}
+        rank={<StudentChallenge currentRanking={currentRanking} problemCount={problemCount} tiers={ladderSettings.tiers} />}
+        podium={<HomePodium currentUserId={user.id} rankings={rankings.slice(0, 3)} />}
+        latest={latestLink}
+      />
       <HomeNotice text={settings.studentNotice} />
       <RewardsHomeBanner />
       <section aria-label="更多训练入口" className="training-shortcuts surface">
@@ -66,13 +79,7 @@ async function HomeContent() {
         {!assignmentData.examBlocked && <NavigationLink href="/student/objective-practice">客观题复习与小测<ArrowRight aria-hidden="true" size={15} /></NavigationLink>}
         <NavigationLink href="/student/exam-submissions">考试提交记录<ArrowRight aria-hidden="true" size={14} /></NavigationLink>
       </div>
-      {latest ? (
-        <NavigationLink className="training-latest" contentAs="div" contentClassName="training-latest-content" href={`/student/submissions/${latest.id}`}>
-          <UiIcon kind="submission" size={16} />
-          <span className="min-w-0 flex-1"><span className="block truncate font-semibold" title={latest.problem.title}>{latest.problem.title}</span><span className="text-xs text-ink-600">最近一次 · {latest.submissionType === "exam" ? "考试" : "日常"} · {formatHomeDate(latest.createdAt)}</span></span>
-          <StatusBadge status={latest.status} /><ArrowRight aria-hidden="true" size={15} />
-        </NavigationLink>
-      ) : null}
+      {assignmentData.examBlocked && latestLink}
     </>
   );
 }
@@ -101,8 +108,8 @@ function StudentChallenge({ currentRanking, problemCount, tiers }: { currentRank
         {progress ? <div aria-label="当前段位进度" aria-valuemax={100} aria-valuemin={0} aria-valuenow={progress.progressPercent} className="training-tier-track" role="progressbar"><span style={{ width: `${progress.progressPercent}%` }} /></div> : null}
       </div>
       <div className="training-challenge-footer">
-        <NavigationLink className="btn training-start-button" href="/student/problems">开始刷题<ArrowRight aria-hidden="true" size={19} /></NavigationLink>
-        <span>{problemCount} 道题，等你挑战</span>
+        <NavigationLink className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-amber-100 underline-offset-4 hover:underline focus-visible:outline-white" href="/student/problems">开始刷题<ArrowRight aria-hidden="true" size={16} /></NavigationLink>
+        <span>{problemCount ? `题库共 ${problemCount} 道题` : "题库暂未开放"}</span>
       </div>
     </div>
   );

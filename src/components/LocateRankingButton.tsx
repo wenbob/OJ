@@ -11,6 +11,13 @@ export function LocateRankingButton({ userId }: { userId: number }) {
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       target.focus({ preventScroll: true });
       target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center", inline: "nearest" });
+      if (!reduceMotion) {
+        target.animate([
+          { boxShadow: "inset 0 0 0 3px var(--arena-clay)", offset: 0 },
+          { boxShadow: "inset 0 0 0 3px var(--arena-clay)", offset: 0.55 },
+          { boxShadow: getComputedStyle(target).boxShadow },
+        ], { duration: 1150, easing: "ease-out" });
+      }
     }} type="button">
       <LocateFixed aria-hidden="true" size={16} />定位到我
     </button>

@@ -42,6 +42,7 @@ export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePat
 }) {
   const router = useRouter();
   const [navigating, startTransition] = useTransition();
+  const composing = useRef(false);
   const pending = navigating || loading;
 
   function apply(form: HTMLFormElement) {
@@ -68,6 +69,7 @@ export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePat
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending || composing.current) return;
     apply(event.currentTarget);
   }
 
@@ -77,7 +79,9 @@ export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePat
     <form aria-label="题库搜索和筛选" aria-busy={pending} className={`mt-5 grid min-w-0 items-end gap-3 sm:grid-cols-2 ${compact ? "" : "lg:grid-cols-[minmax(0,1fr)_minmax(9rem,auto)_minmax(9rem,auto)_auto]"}`} onSubmit={submit}>
       <label className="min-w-0 text-xs font-bold text-ink-700">
         题名 / 题号
-        <input className="field mt-1 w-full min-w-0" defaultValue={filters.q} maxLength={100} name="q" placeholder="输入题名或题号，如 101" type="search" />
+        <input className="field mt-1 w-full min-w-0" defaultValue={filters.q} maxLength={100}
+          name="q" placeholder="输入题名或题号，如 101" type="search" enterKeyHint="search"
+          onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} />
       </label>
       <label className="min-w-0 text-xs font-bold text-ink-700">
         难度
@@ -95,7 +99,7 @@ export function ProblemLibraryFilters({ filters, difficulties, pageSize, basePat
         </select>
       </label>
       <div className="flex flex-wrap items-center gap-3">
-        <button className="btn btn-primary" aria-busy={pending} disabled={pending} type="submit">
+        <button className="btn btn-primary min-w-24" aria-busy={pending} disabled={pending} type="submit">
           {pending ? <LoaderCircle className="ui-busy" aria-hidden size={16} /> : <Search aria-hidden size={16} />}
           {pending ? "查询中" : "搜索"}
         </button>

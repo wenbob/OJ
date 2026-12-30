@@ -23,7 +23,13 @@ test("student home keeps native practice links, tier fallback and keyboard ranki
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const first = await action.boundingBox();
     const rank = await page.locator(".training-rank-copy").boundingBox();
-    expect(first!.y + first!.height).toBeLessThan(rank!.y);
+    if (width >= 1024) {
+      expect(first!.x + first!.width).toBeLessThan(rank!.x);
+      expect(rank!.y).toBeGreaterThanOrEqual(first!.y);
+      expect(rank!.y).toBeLessThan(first!.y + first!.height);
+    } else {
+      expect(first!.y + first!.height).toBeLessThan(rank!.y);
+    }
   }
   await start.focus();
   await page.keyboard.press("Enter");

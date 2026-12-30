@@ -3,9 +3,10 @@
   margin-bottom: 1.25rem;
 }
 
-.columns {
+.today .columns {
   display: grid;
   gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .focus {
@@ -16,8 +17,9 @@
   min-width: 0;
   border: 1px solid #c1d4db;
   border-radius: var(--arena-radius);
-  background: linear-gradient(110deg, #f2f7f7 5%, #e2edf1 90%);
-  color: #364f60;
+  background: linear-gradient(95deg, #eaf2f7 26%, transparent 94%),
+    radial-gradient(#28577720 .8px, transparent 1px) right center / 15px 15px, #e9f2f3;
+  color: var(--arena-ink);
   overflow-wrap: anywhere;
   transition: border-color 170ms, box-shadow 170ms;
 }
@@ -48,7 +50,7 @@
   .focus .focusArt { display: inline-flex; }
 }
 
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .focus:hover { border-color: #91aebc; box-shadow: var(--control-raised); }
   .focus:hover .focusArt img { transform: translateY(-3px) rotate(2deg); }
   .focus:hover .action svg { transform: translateX(2px); }
@@ -57,7 +59,7 @@
 .focus .title {
   margin: 13px 0 6px;
   color: #1e3546;
-  font-size: clamp(1.375rem, 2.25vw, 2rem);
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
 }
 
 .title > span {
@@ -69,17 +71,7 @@
 
 .progress {
   width: 100%;
-  height: .375rem;
   margin-top: .875rem;
-  overflow: hidden;
-  border-radius: 1rem;
-  background: #d1dfe4;
-}
-
-.progress > span {
-  display: block;
-  height: 100%;
-  background: #4f6f88;
 }
 
 .action {
@@ -91,18 +83,15 @@
   margin-top: 18px;
   padding: 8px 20px;
   border-radius: var(--control-radius);
-  background: #406681;
-  color: #fffdf7;
+  background: var(--arena-steel);
+  color: white;
   font-weight: 700;
-  transition: background-color 160ms, transform 160ms;
+  transition: background-color var(--tint-time), transform var(--release-time) var(--ease-out-quart);
 }
 .action svg { transition: transform 160ms var(--ease-out-quart); }
-.focus:active .action { transform: scale(.98); }
 .focus .focusBody > [role=status] { bottom: 0; }
 
-.focus:is(:hover, :focus-visible) .action {
-  background: #304e64;
-}
+.focus:focus-visible .action { background: var(--arena-hover); }
 
 .side {
   display: flex;
@@ -134,10 +123,17 @@
   color: #425f73;
 }
 
-.review > a {
-  width: fit-content;
-  font-size: 17px;
-  min-height: 32px;
+.reviewHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+
+.side :global(.training-latest) {
+  padding: 16px 20px;
+  color: var(--arena-ink);
 }
 
 .counts {
@@ -153,10 +149,13 @@
   background: #eff3f3;
   font-size: .875rem;
   font-weight: 600;
-  transition: box-shadow 160ms, transform 160ms;
+  transition: box-shadow var(--tint-time), transform var(--release-time) var(--ease-out-quart);
 }
 .counts > a > span { flex-direction: column; align-items: flex-start; gap: 4px; }
-.counts > a:active { transform: scale(.98); }
+.focus:active .action { background: var(--arena-pressed); }
+@media (prefers-reduced-motion: no-preference) {
+  .focus:active .action, .counts > a:active { transform: scale(.98); transition-duration: var(--press-time); }
+}
 .side > a:focus-visible { outline-offset: -3px; }
 
 .counts strong {
@@ -166,25 +165,74 @@
 }
 
 .counts > a:first-child {
-  background: #f9eee4;
-  color: #914824;
+  background: var(--arena-accent-bg);
+  color: var(--arena-clay);
 }
 
-.resume:hover {
-  background: #eef2f0;
+@media (hover: hover) and (pointer: fine) {
+  .focus:hover:not(:active) .action { background: var(--arena-hover); }
+  .resume:hover { background: var(--arena-info-bg); }
+  .counts > a:hover { box-shadow: inset 0 0 0 1px #4359623d; }
+  .reviewHeading a:hover { text-decoration: underline; text-underline-offset: .2em; }
+  .side :global(.training-latest):hover { background-color: var(--arena-info-bg); }
 }
 
-.counts > a:hover { box-shadow: inset 0 0 0 1px #4359623d; }
-.review > a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.columns :global(.training-challenge) {
+  padding: 16px clamp(16px, 2vw, 26px) 8px;
+  background: radial-gradient(ellipse at 14% 8%, #476375, transparent 62%), #1b374a;
+}
 
-@media (min-width: 48rem) {
-  .columns {
-    gap: 1.25rem;
-    grid-template-columns: minmax(0, 1.45fr) minmax(18rem, 1fr);
+.columns :global(.training-challenge) :global(.rank-emblem-home) {
+  width: clamp(84px, 10vw, 128px);
+  height: clamp(84px, 10vw, 128px);
+}
+
+.columns :global(.training-challenge) :global(.training-rank-identity) {
+  margin: 0;
+  gap: clamp(8px, 1.6vw, 20px);
+}
+
+.columns :global(.training-rank-stats) {
+  gap: .4rem clamp(10px, 1.5vw, 20px);
+  margin-top: .4rem;
+}
+
+.columns :global(.training-challenge-footer) {
+  border-top: 1px solid #ffffff29;
+  justify-content: space-between;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .columns :global(.training-tier-track) > span {
+    transform-origin: left;
+    animation: fillTier 280ms var(--ease-out-quart);
   }
 }
 
+@keyframes fillTier { from { transform: scaleX(0); } }
+
 @media (min-width: 64rem) {
+  .today .columns {
+    gap: 1.25rem;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  }
+  .columns[data-exam="false"] :global(.training-challenge) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .columns[data-exam="true"] .focus {
+    grid-column: 1 / -1;
+  }
+  .counts > a {
+    padding: 20px;
+    align-items: center;
+  }
+  .counts > a > span {
+    flex-direction: row;
+    align-items: baseline;
+    gap: .7rem;
+  }
+  .counts strong { font-size: 2rem; }
   .resume {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;

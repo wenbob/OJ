@@ -1,19 +1,23 @@
+import type { ReactNode } from "react";
 import { AcademyIllustration } from "@/components/AcademyIllustration";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { NavigationLink } from "@/components/NavigationLink";
 import { PageHeading } from "@/components/PageHeading";
-import { describeTask, TaskDeadline, TaskLink } from "@/components/StudentTaskPanel";
+import { describeTask, TaskDeadline, TaskLink, TaskProgress } from "@/components/StudentTaskPanel";
 import { UiBadge } from "@/components/UiBadge";
 import { UiIcon } from "@/components/UiIcon";
 import type { StudentReviewSummary } from "@/lib/learningReview";
 import { getServerNow } from "@/lib/serverTime";
-import type { StudentTask, StudentTasks } from "@/lib/studentTasks";
+import type { StudentTasks } from "@/lib/studentTasks";
 import styles from "./StudentToday.module.css";
 
 type TodayProps = {
   tasks: StudentTasks;
   review: StudentReviewSummary;
   problemCount: number;
+  rank?: ReactNode;
+  podium?: ReactNode;
+  latest?: ReactNode;
 };
 
 function resumeHref(resume: NonNullable<StudentReviewSummary["resume"]>) {
@@ -69,7 +73,7 @@ export function StudentToday(props: TodayProps) {
           </NavigationLink>
         )}
       </div>
-      <div className={tasks.examBlocked ? "" : styles.columns}>
+      <div className={`training-home-grid ${styles.columns}`} data-exam={tasks.examBlocked}>
         <NavigationLink className={styles.focus} contentAs="div" contentClassName={styles.focusBody}
           href={focus.href} data-testid="student-primary-action" pendingLabel={`正在打开${focus.title}`}>
           <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
@@ -83,7 +87,12 @@ export function StudentToday(props: TodayProps) {
             <span>{focus.detail}</span>
             {task && <TaskDeadline task={task} />}
           </div>
-          {task && (task.mode === "programming" || task.needsCorrection) && <TaskProgress task={task} />}
+          {task && (task.mode === "programming" || task.needsCorrection) && (
+            <div className={styles.progress}>
+              <TaskProgress completed={task.completedCount} total={task.itemCount}
+                label={task.mode === "programming" ? "专项练习完成进度" : "最近一次答对题数"} />
+            </div>
+          )}
           <span className={styles.action}>{focus.action}<ArrowRight aria-hidden="true" size={18} /></span>
           <AcademyIllustration className={styles.focusArt} eager kind={tasks.examBlocked ? "exam" : task ? "assignment" : "practice"} />
         </NavigationLink>
@@ -102,9 +111,14 @@ export function StudentToday(props: TodayProps) {
               </NavigationLink>
             )}
             <div className={styles.review}>
-              <NavigationLink href="/student/review" className="inline-flex items-center justify-between gap-2 text-sm font-bold">
-                <UiIcon kind="review" size={17} />错题本 <ChevronRight aria-hidden="true" size={15} />
-              </NavigationLink>
+              <div className={styles.reviewHeading}>
+                <NavigationLink href="/student/review" className="inline-flex min-h-9 items-center gap-2 text-lg font-bold">
+                  <UiIcon kind="review" size={20} />错题本 <ChevronRight aria-hidden="true" size={15} />
+                </NavigationLink>
+                <NavigationLink href="/student/learning" className="inline-flex min-h-9 items-center gap-1 text-sm font-semibold">
+                  我的做题档案 <ArrowRight aria-hidden="true" size={15} />
+                </NavigationLink>
+              </div>
               <div className={styles.counts}>
                 <NavigationLink href="/student/review?status=pending">
                   <strong className="data-number">{review.pendingProblemCount}</strong>待攻克
@@ -114,19 +128,12 @@ export function StudentToday(props: TodayProps) {
                 </NavigationLink>
               </div>
             </div>
+            {props.latest}
           </div>
         )}
+        {props.rank}
+        {props.podium}
       </div>
     </section>
-  );
-}
-
-function TaskProgress({ task }: { task: StudentTask }) {
-  return (
-    <div className={styles.progress} role="progressbar"
-      aria-label={task.mode === "programming" ? "专项练习完成进度" : "最近一次答对题数"}
-      aria-valuemin={0} aria-valuemax={task.itemCount} aria-valuenow={task.completedCount}>
-      <span style={{ width: `${task.completedCount / task.itemCount * 100}%` }} />
-    </div>
   );
 }

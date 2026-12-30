@@ -1,7 +1,8 @@
 import { PageHeading } from "@/components/PageHeading";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Circle, Clock3 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock3 } from "lucide-react";
+import { UiBadge } from "@/components/UiBadge";
 import { requirePageUser } from "@/lib/auth";
 import { getAssignmentProgress } from "@/lib/learningAssignments";
 import { prisma } from "@/lib/prisma";
@@ -15,7 +16,10 @@ export default async function StudentAssignmentDetailPage({ params }: PageProps)
   if (!Number.isInteger(assignmentId)) notFound();
   const assignment = await prisma.learningAssignment.findFirst({
     where: { id: assignmentId, studentId: user.id },
-    include: { problems: { orderBy: { order: "asc" } } },
+    include: { problems: {
+      orderBy: { order: "asc" },
+      include: { problem: { select: { archivedAt: true } } },
+    } },
   });
   if (!assignment) notFound();
   const progress = getAssignmentProgress(assignment.problems);
@@ -33,11 +37,10 @@ export default async function StudentAssignmentDetailPage({ params }: PageProps)
         <ArrowLeft size={16} /> 返回专项练习
       </Link>
       <section className="surface overflow-hidden">
-        <div className="grid bg-ink-950 text-linen lg:grid-cols-[1fr_300px]">
-          <div className="p-6 md:p-8">
-            <p className="arena-kicker text-[#d7a062]">Teacher Assignment</p>
-            <PageHeading kind="assignment" size="hero" className="mt-2">{assignment.title}</PageHeading>
-            <p className="mt-4 whitespace-pre-wrap text-sm font-semibold leading-6 text-[#d7d0c2]">
+        <div className="grid bg-ink-950 text-linen lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="min-w-0 p-5 [overflow-wrap:anywhere] md:p-6">
+            <PageHeading kind="assignment">{assignment.title}</PageHeading>
+            <p className="mt-2 whitespace-pre-wrap text-sm font-semibold leading-6 text-[#d7d0c2]">
               {assignment.note || "老师暂未填写额外说明，按顺序完成下面的题目即可。"}
             </p>
             <p className={`mt-5 inline-flex items-center gap-2 text-sm font-black ${overdue ? "text-rose-300" : "text-[#f2d28c]"}`}>
@@ -53,25 +56,27 @@ export default async function StudentAssignmentDetailPage({ params }: PageProps)
             <p className="mt-2 text-sm font-bold text-[#d7d0c2]">
               已完成 {progress.completedCount}/{progress.problemCount} 题
             </p>
-            <div className="mt-4 h-2 overflow-hidden bg-white/10">
+            <div role="progressbar" aria-label="本任务完成进度" aria-valuenow={progress.percent} aria-valuemin={0} aria-valuemax={100} className="mt-4 h-2 overflow-hidden rounded-full bg-white/10">
               <div className="h-full bg-[#d6a44a]" style={{ width: `${progress.percent}%` }} />
             </div>
           </div>
         </div>
       </section>
 
-      <section className="surface mt-6 overflow-hidden">
-        <div className="border-b border-ink-950/10 p-5">
-          <p className="arena-kicker">Problem Route</p>
-          <h2 className="mt-1 text-2xl font-black">按顺序完成</h2>
+      <section className="surface mt-6 overflow-clip">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-ink-950/10 bg-[#fffefa] px-5 py-3">
+          <h2 className="text-xl font-bold">{assignment.status === "active" ? "按顺序完成" : "已归档题单"}</h2>
+          <span className="text-sm font-bold tabular-nums text-steel">进度 {progress.completedCount} / {progress.problemCount}</span>
+        </div>
+        <div className="px-5 pb-3">
           <p className="mt-2 text-sm font-semibold text-ink-600">
-            从本页进入并提交 Accepted 才会计入；历史通过记录不会自动抵扣。
+            {assignment.status === "active" ? "从本页进入并提交 Accepted 才会计入，历史通过记录不会自动抵扣。" : "归档后可继续日常练习，任务进度保持不变。"}
           </p>
         </div>
         <div className="divide-y divide-ink-950/10">
           {assignment.problems.map((item, index) => {
             const completed = Boolean(item.completedAt);
-            const href = item.problemId
+            const href = item.problemId && item.problem && !item.problem.archivedAt
               ? assignment.status === "active"
                 ? `/student/problems/${item.problemId}?assignment=${assignment.id}`
                 : `/student/problems/${item.problemId}`
@@ -82,14 +87,14 @@ export default async function StudentAssignmentDetailPage({ params }: PageProps)
                   {completed ? <CheckCircle2 size={19} /> : index + 1}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-black text-ink-950">{item.problemTitle}</span>
-                  <span className="mt-1 block text-xs font-bold text-ink-600">
+                  <span className="block font-bold text-ink-950 [overflow-wrap:anywhere]">{item.problemTitle}</span>
+                  <span className="mt-1 block text-xs font-bold text-ink-600 [overflow-wrap:anywhere]">
                     {item.problemCategory} · {item.problemDifficulty}
                   </span>
                 </span>
-                <span className={`text-xs font-black ${completed ? "text-emerald-700" : "text-clay"}`}>
-                  {completed ? "已完成" : href ? "去完成" : "题目已移除"}
-                </span>
+                <UiBadge className="shrink-0" tone={!href ? "neutral" : completed ? "success" : assignment.status === "active" ? "accent" : "info"}>
+                  {!href ? "题目已移除" : completed ? "已完成" : assignment.status === "active" ? "去完成" : "日常练习"}
+                </UiBadge>
               </>
             );
             return href ? (
@@ -98,7 +103,6 @@ export default async function StudentAssignmentDetailPage({ params }: PageProps)
               </Link>
             ) : (
               <div className="flex items-center gap-4 bg-stone-50 p-5" key={item.id}>
-                <Circle className="text-ink-400" size={18} />
                 {content}
               </div>
             );

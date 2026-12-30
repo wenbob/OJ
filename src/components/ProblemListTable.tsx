@@ -54,7 +54,7 @@ export function ProblemListTable({
               <tr className={`problem-entry border-b border-ink-950/10 ${isAccepted ? "" : "problem-hover-incomplete"}`} data-accepted={isAccepted} key={problem.id}>
                 <td className="problem-name">
                   <span className="problem-identity">
-                    {showProblemId ? <span className="problem-number">#{problem.id}</span> : null}
+                    {showProblemId ? <span className="problem-number font-mono">#{problem.id}</span> : null}
                     <span className="problem-title" id={`problem-title-${problem.id}`}>{problem.title}</span>
                     {acceptedSubmissionId && submissionHrefBase ? (
                       <AcceptedProblemIndicator detailHrefBase={submissionHrefBase} problemTitle={problem.title} problemType={normalizeProblemType(problem.problemType)} submissionId={acceptedSubmissionId} />
@@ -68,9 +68,12 @@ export function ProblemListTable({
                 <td className="problem-type"><ProblemTypeBadge type={problem.problemType} /></td>
                 <td className="problem-attempts">
                   <span className="problem-attempt-label" aria-hidden>{submissionHrefBase ? "提交" : "我的提交"}</span>
-                  {submissionHrefBase ? (
-                    <NavigationLink className="problem-count-link" href={`${submissionHrefBase}?problemId=${problem.id}`} pendingLabel="正在打开提交记录" title={`查看《${problem.title}》的提交记录`}>{submissionCounts.get(problem.id) ?? 0}</NavigationLink>
-                  ) : submissionCounts.get(problem.id) ?? 0}
+                  <NavigationLink className="problem-count-link font-semibold underline decoration-steel/40 underline-offset-4"
+                    href={`${submissionHrefBase ?? "/student/submissions"}?problemId=${problem.id}`}
+                    aria-describedby={`problem-title-${problem.id}`}
+                    pendingLabel="正在打开提交记录" title={`查看《${problem.title}》的日常提交记录`}>
+                    {submissionCounts.get(problem.id) ?? 0}
+                  </NavigationLink>
                 </td>
                 <td className="problem-open">
                   <ProblemEntryLink aria-describedby={`problem-title-${problem.id}`} className="inline-flex items-center gap-1 text-sm font-semibold text-steel hover:text-clay" href={`${detailHrefBase}/${problem.id}${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}>

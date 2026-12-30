@@ -197,7 +197,7 @@ test("bulk answers preserve blank rows across edits, reload and submission", asy
     await page.goto(detail("student", problem.id));
     const batch = page.getByRole("button", { name: "批量输入", exact: true });
     const field = page.getByLabel("批量答案");
-    const submit = page.getByRole("button", { name: "提交答案", exact: true });
+    const submit = page.getByRole("button", { name: "提交本题答案", exact: true });
     await batch.click();
     await field.fill("1.a\n\n2.b");
     await expect(page.getByText(/第 3 行的题号/).first()).toBeVisible();
@@ -242,7 +242,7 @@ test("storage failures preserve editing and successful objective submissions", a
   await page.goto(detail("student", fixture.objective));
   await expect(page.getByTestId("draft-status")).toContainText("本机草稿保存不可用");
   await option(page, "B").check();
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await page.getByRole("button", { name: "提交本题答案", exact: true }).click();
   await expect(page.getByTestId("submission-result")).toBeVisible();
   await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -362,11 +362,19 @@ test("combined filters cover the full library and preserve paging and return con
   await page.getByRole("combobox", { name: "难度", exact: true }).selectOption("基础");
   await page.getByRole("combobox", { name: "通过状态", exact: true }).selectOption("accepted");
   await expect(page.getByRole("row").filter({ hasText: "筛选回归 曾在考试通过" })).toContainText("已通过");
+  await expect(page.locator("a.problem-count-link")).toHaveAttribute("href", `/student/submissions?problemId=${fixture.accepted}`);
+  const removeDifficulty = page.getByRole("link", { name: "移除难度筛选，基础" });
+  await expect(removeDifficulty).toHaveAttribute("href", /completion=accepted&pageSize=1/);
+  await expect(removeDifficulty).not.toHaveAttribute("href", /difficulty=/);
   await expect(page.getByText("共 1 道题 · 当前 1 道", { exact: true })).toBeVisible();
   const api = await page.request.get(`/api/problems?problemType=programming&category=${encodeURIComponent(category)}&q=筛选回归&difficulty=基础&completion=accepted&pageSize=1`);
   expect((await api.json()).items.map((item: { id: number }) => item.id)).toEqual([fixture.accepted]);
   await page.getByRole("combobox", { name: "通过状态", exact: true }).selectOption("unaccepted");
   await expect(page.getByRole("row").filter({ hasText: "筛选回归 未作答" })).toBeVisible();
+  await removeDifficulty.click();
+  await expect(page.getByRole("combobox", { name: "难度", exact: true })).toHaveValue("");
+  await expect(page.getByRole("combobox", { name: "通过状态", exact: true })).toHaveValue("unaccepted");
+  await expect(page.getByRole("searchbox", { name: "题名 / 题号" })).toHaveValue("筛选回归");
   await page.getByRole("combobox", { name: "难度", exact: true }).selectOption("");
   await expect(page.getByText("共 2 道题 · 当前 1 道", { exact: true })).toBeVisible();
   for (const width of [320, 768, 1280, 1440]) {

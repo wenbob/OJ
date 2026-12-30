@@ -5,7 +5,7 @@ import { AcademyEmptyState } from "@/components/AcademyEmptyState";
 import { requirePageUser } from "@/lib/auth";
 import { practiceDate } from "@/lib/objectivePracticeShared";
 import { getStudentTasks, type StudentTasks } from "@/lib/studentTasks";
-import { StudentTaskPanel } from "@/components/StudentTaskPanel";
+import { StudentTaskPanel, TaskProgress } from "@/components/StudentTaskPanel";
 
 export default async function StudentAssignmentsPage() {
   const user = await requirePageUser("student");
@@ -17,10 +17,9 @@ export default async function StudentAssignmentsPage() {
     <>
       <section className="surface overflow-hidden">
         <div className="grid bg-ink-950 text-linen md:grid-cols-[1fr_auto]">
-          <div className="p-6 md:p-8">
-            <p className="arena-kicker text-[#d7a062]">Focused Training</p>
-            <PageHeading kind="assignment" size="hero" className="mt-2">专项练习</PageHeading>
-            <p className="mt-3 max-w-2xl text-sm font-semibold leading-6 text-[#d7d0c2]">
+          <div className="p-5 md:p-6">
+            <PageHeading kind="assignment">专项练习</PageHeading>
+            <p className="mt-2 max-w-2xl text-sm font-semibold leading-6 text-[#d7d0c2]">
               编程专项要从任务入口重新通过。客观题复习单可反复订正，小测只能提交一次。
             </p>
           </div>
@@ -32,6 +31,12 @@ export default async function StudentAssignmentsPage() {
       </section>
 
       <StudentTaskPanel tasks={tasks} />
+      {examBlocked && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--arena-warning-bg)] px-4 py-2 text-sm text-[var(--arena-warning)]">
+          客观题任务已暂停，交卷后可继续查看复习单和小测。
+          <Link href="/student/exams" className="inline-flex min-h-11 items-center gap-1 font-bold hover:underline">查看考试 <ArrowRight aria-hidden size={15} /></Link>
+        </div>
+      )}
       {!total && !examBlocked && (
         <Link className="surface arena-link-card mt-5 flex flex-wrap items-center justify-between gap-3 p-4" href="/student/objective-practice">
           <span className="font-bold text-steel">客观题复习与小测</span>
@@ -39,7 +44,7 @@ export default async function StudentAssignmentsPage() {
         </Link>
       )}
 
-      {!hasProgramming && !total ? (
+      {!hasProgramming && !total && !examBlocked ? (
         <section className="surface mt-6">
           <AcademyEmptyState kind="assignment" title="暂时没有编程专项" description="继续完成日常刷题，老师会根据你的训练情况安排更有针对性的练习。" href="/student/problems" action="先去日常刷题" />
         </section>
@@ -74,14 +79,14 @@ function AssignmentGroup({
       <div className="grid gap-4 md:grid-cols-2">
         {assignments.map((assignment) => (
           <Link
-            className="arena-link-card surface block p-5"
+            className="arena-link-card surface flex min-w-0 flex-col p-4 sm:p-5"
             href={`/student/assignments/${assignment.id}`}
             key={assignment.id}
           >
-            <div className="flex items-start justify-between gap-4">
+            <div className="mb-4 flex flex-1 items-start justify-between gap-4">
               <div className="min-w-0">
                 <h3 className="[overflow-wrap:anywhere] text-lg font-bold text-ink-950">{assignment.title}</h3>
-                <p className="mt-1 text-xs font-bold text-ink-600">
+                <p className={`mt-1 text-sm font-semibold ${title === "进行中" && assignment.overdue ? "text-[var(--arena-warning)]" : "text-ink-600"}`}>
                   {assignment.dueAt ? `${practiceDate(assignment.dueAt.toISOString())} ${title === "进行中" && assignment.overdue ? "已逾期，可补做" : "截止"}` : "不限截止日期"}
                 </p>
               </div>
@@ -89,12 +94,7 @@ function AssignmentGroup({
                 {assignment.progress.percent}%
               </span>
             </div>
-            <div aria-label={`${assignment.title}完成进度`} aria-valuemax={assignment.progress.problemCount} aria-valuemin={0} aria-valuenow={assignment.progress.completedCount} className="mt-4 h-2 overflow-hidden rounded-full bg-ink-950/10" role="progressbar">
-              <div
-                className={`h-full rounded-full ${assignment.progress.completed ? "bg-emerald-600" : "bg-steel"}`}
-                style={{ width: `${assignment.progress.percent}%` }}
-              />
-            </div>
+            <TaskProgress label={`${assignment.title}完成进度`} total={assignment.progress.problemCount} completed={assignment.progress.completedCount} />
             <div className="mt-3 flex items-center justify-between text-xs font-bold text-ink-600">
               <span>
                 {assignment.progress.completedCount}/{assignment.progress.problemCount} 题完成
