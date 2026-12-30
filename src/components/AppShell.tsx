@@ -72,7 +72,13 @@ export async function AppShell({
     { href: "/student/feedback", label: "问题反馈" },
     { href: "/student/announcements", label: "公告" },
   ]) {
-    if (!shellNav.some((existing) => existing.href === item.href)) shellNav.push(item);
+    if (shellNav.some((existing) => existing.href === item.href)) continue;
+    const records = shellNav.findIndex(entry => entry.href === "/student/submissions");
+    if (records >= 0 && ["/student/review", "/student/assignments"].includes(item.href)) {
+      shellNav.splice(records, 0, item);
+    } else {
+      shellNav.push(item);
+    }
   }
 
   return (
@@ -112,7 +118,7 @@ export async function AppShell({
                 />
                 <span className="min-w-0">
                   <span className="shell-user-name block truncate text-sm font-semibold text-ink-950" title={`${user.username} · ${currentRanking.displayTitle}`}>
-                    {user.username} · {currentRanking.displayTitle}
+                    {user.username}{currentRanking.displayTitle !== currentRanking.tierTitle && ` · ${currentRanking.displayTitle}`}
                   </span>
                   <span className="data-number block text-xs font-medium text-steel">
                     {currentRanking.tierTitle} · {currentRanking.points} 分

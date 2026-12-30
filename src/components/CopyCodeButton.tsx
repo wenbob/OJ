@@ -1,11 +1,12 @@
 "use client";
 
-import { Copy } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, LoaderCircle, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { copyToClipboard } from "@/lib/copyToClipboard";
 
 type CopyCodeButtonProps = {
   code?: string;
+  getText?: () => string;
   endpoint?: string;
   className?: string;
   idleLabel?: string;
@@ -13,7 +14,7 @@ type CopyCodeButtonProps = {
 };
 
 export function CopyCodeButton({
-  code,
+  code, getText,
   endpoint,
   className = "btn btn-secondary px-3 py-2 text-sm whitespace-nowrap",
   idleLabel = "复制代码",
@@ -23,14 +24,19 @@ export function CopyCodeButton({
     "idle",
   );
 
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
   async function copyCode() {
+    if (status === "loading") return;
+    window.clearTimeout(timer.current);
     setStatus("loading");
 
     try {
-      let nextCode = code;
+      let nextCode = getText?.() ?? code;
 
       if (!nextCode && endpoint) {
-        const response = await fetch(endpoint);
+        const response = await fetch(endpoint, { signal: AbortSignal.timeout(15_000) });
         const data = await response.json();
         if (!response.ok) {
           throw new Error(data.error ?? "获取代码失败");
@@ -44,10 +50,10 @@ export function CopyCodeButton({
 
       await copyToClipboard(nextCode);
       setStatus("copied");
-      window.setTimeout(() => setStatus("idle"), 1600);
+      timer.current = window.setTimeout(() => setStatus("idle"), 1200);
     } catch {
       setStatus("error");
-      window.setTimeout(() => setStatus("idle"), 2400);
+      timer.current = window.setTimeout(() => setStatus("idle"), 2400);
     }
   }
 
@@ -60,10 +66,14 @@ export function CopyCodeButton({
           ? "复制失败"
           : idleLabel;
 
+  const Icon = { idle: Copy, loading: LoaderCircle, copied: Check, error: TriangleAlert }[status];
   return (
-    <button aria-label={status === "idle" ? ariaLabel : label} className={className} disabled={status === "loading"} onClick={copyCode} type="button">
-      <Copy aria-hidden="true" size={15} />
-      {label}
+    <button aria-label={status === "idle" ? ariaLabel : label} className={`copy-action ${className}`}
+      aria-live="polite" aria-busy={status === "loading"} data-result={status}
+      disabled={status === "loading"} title={status === "error" ? "请选中文字手动复制" : undefined}
+      onClick={copyCode} type="button">
+      <Icon aria-hidden size={15} className={status === "loading" ? "ui-busy" : undefined} />
+      <span className="copy-label" data-width={idleLabel}>{label}</span>
     </button>
   );
 }

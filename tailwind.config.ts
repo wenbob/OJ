@@ -6,14 +6,16 @@ const config: Config = {
     extend: {
       colors: {
         ink: {
-          950: "#161713",
-          800: "#35382f",
-          600: "#6c705f",
+          950: "#192b35",
+          900: "#203542",
+          800: "#324653",
+          700: "#415661",
+          600: "#566572",
         },
-        linen: "#f7f3ea",
+        linen: "#f7f6f1",
         moss: "#6f7d45",
-        clay: "#b66b41",
-        steel: "#4f6f88",
+        clay: "#a8441b",
+        steel: "#285777",
       },
       boxShadow: {
         line: "inset 0 -1px 0 rgba(22, 23, 19, 0.12)",

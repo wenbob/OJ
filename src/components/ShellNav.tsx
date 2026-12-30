@@ -104,6 +104,7 @@ export function ShellNav({ items }: { items: NavItem[] }) {
               aria-current={active ? "page" : undefined}
               className="shell-nav-link"
               data-active={active}
+              data-section-start={["/student/submissions", "/student/leaderboard", "/student/feedback"].includes(item.href) || undefined}
               href={item.href}
               key={item.href}
               pendingLabel={`正在打开${item.label}`}

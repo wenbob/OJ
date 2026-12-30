@@ -71,7 +71,7 @@ function Navigation({ items, collapsed = false, close }: {
               pendingLabel={`正在打开${label}`}
             >
               <Icon aria-hidden="true" size={18} strokeWidth={1.8} />
-              <span className={collapsed ? "sr-only" : undefined}>{label}</span>
+              <span className={collapsed ? "sr-only staff-nav-caption" : undefined}>{label}</span>
             </NavigationLink>
           </Fragment>
         );

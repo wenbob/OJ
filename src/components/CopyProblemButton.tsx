@@ -1,8 +1,6 @@
 "use client";
 
-import { Copy } from "lucide-react";
-import { useState } from "react";
-import { copyToClipboard } from "@/lib/copyToClipboard";
+import { CopyCodeButton } from "./CopyCodeButton";
 import type {
   ProblemType,
   PublicObjectiveItem,
@@ -38,45 +36,14 @@ export function CopyProblemButton({
   problemType = "programming",
   objectiveItems = [],
 }: CopyProblemButtonProps) {
-  const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
-
-  async function copyProblem() {
-    try {
-      await copyToClipboard(
-        formatProblemMarkdown({
-          title,
-          difficulty,
-          category,
-          description,
-          inputDescription,
-          outputDescription,
-          samples,
-          dataRange,
-          problemType,
-          objectiveItems,
-        }),
-      );
-      setStatus("copied");
-      window.setTimeout(() => setStatus("idle"), 1600);
-    } catch {
-      setStatus("error");
-      window.setTimeout(() => setStatus("idle"), 2400);
-    }
-  }
-
-  const label =
-    status === "copied" ? "已复制" : status === "error" ? "复制失败" : "复制本题";
-
-  return (
-    <button
-      className="btn btn-secondary ml-auto px-3 py-2 text-sm whitespace-nowrap"
-      onClick={copyProblem}
-      type="button"
-    >
-      <Copy size={15} />
-      {label}
-    </button>
-  );
+  return <CopyCodeButton
+    className="btn btn-secondary ml-auto px-3 py-2 text-sm whitespace-nowrap"
+    idleLabel="复制本题"
+    getText={() => formatProblemMarkdown({
+      title, difficulty, category, description, inputDescription, outputDescription,
+      samples, dataRange, problemType, objectiveItems,
+    })}
+  />;
 }
 
 function formatProblemMarkdown({

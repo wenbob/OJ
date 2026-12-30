@@ -1,12 +1,12 @@
 import { statusClassName } from "@/lib/status";
 import { UiBadge } from "@/components/UiBadge";
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
   return (
     <UiBadge
       className={`min-w-[7.75rem] ${statusClassName(status)}`}
     >
-      {status}
+      {label ?? status}
     </UiBadge>
   );
 }

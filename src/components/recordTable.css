@@ -1,0 +1,31 @@
+.record-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+.record-filters label { min-width: 0; }
+.record-table { container: records / inline-size; }
+.record-table table { min-width: 900px; }
+.record-table :is(td, th) { padding-inline: 12px; }
+.record-table th { white-space: nowrap; }
+.record-table td { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.record-table :is([data-label="学生"], [data-label="用户名"], [data-label="考试"], [data-label="题目"]) {
+  max-width: 19rem;
+}
+.record-table :is([data-label="状态"], [data-label="操作"], [data-label="测试点"]) { white-space: nowrap; }
+.record-table tr:focus-within { background: #edf4f8; }
+/* Preserve the original table and column headers for keyboard and screen reader users. */
+@container records (width < 900px) {
+  .record-table table, .record-table tbody { display: block; min-width: 0; }
+  .record-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .record-table tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr)); gap: 12px; padding: 12px; }
+  .record-table tbody tr { display: grid; align-content: start; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; padding: 14px; border-radius: 12px; border: 1px solid #d4dcdf; }
+  .record-table tbody tr:has(td[colspan]) { grid-column: 1/-1; display: block; border: 0; }
+  .record-table tbody tr td { padding: 0; max-width: none; white-space: normal; min-width: 0; }
+  .record-table td[data-label]::before { display: block; content: attr(data-label); color: #506572; font-size: 12px; font-weight: 500; margin-bottom: 4px; }
+  .record-table :is([data-label="学生"], [data-label="考试"], [data-label="题目"], [data-label="提交时间"], [data-label="操作"]) { grid-column: 1/-1; }
+  .record-table td[data-label="操作"]::before { display: none; }
+  .record-table td[data-label="操作"] .btn { width: 100%; white-space: normal; }
+}
+
+@container records (width < 900px) {
+  .record-results tbody { grid-template-columns: minmax(0,1fr); }
+  .record-results tbody tr:has(td[colspan]) { padding: 0 0 8px; }
+  .record-results td[colspan] { display: block; }
+}

@@ -19,7 +19,7 @@
 .collection-identity h1 { align-items: center; gap: 11px; }
 .collection-identity .arena-heading-icon { margin: 0; color: #426783; }
 .collection-meta {
-  color: #626962;
+  color: var(--arena-muted);
   font-size: 13px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -30,7 +30,7 @@
   margin-left: auto;
   gap: 4px;
   padding: 4px;
-  background: #eeeee8;
+  background: #e9eeed;
   border-radius: 11px;
 }
 .view-switch .arena-filter-link {
@@ -45,8 +45,9 @@
 }
 .view-switch .arena-filter-link:hover { background: #f7f7f2; }
 .view-switch .arena-filter-link[data-active=true] {
-  background: #fffefa;
-  color: #355d78;
+  background: var(--arena-paper-strong);
+  color: var(--arena-steel);
+  font-weight: 700;
   box-shadow: 0 1px 4px #2a3e4930;
 }
 .library-tools {
@@ -74,7 +75,7 @@
   color: #242e31;
   background: #fffefa;
 }
-.library-tools .field::placeholder { color: #727c7d; }
+.library-tools .field::placeholder { color: var(--arena-muted); }
 .library-tools form > div { flex-wrap: nowrap; white-space: nowrap; }
 .library-tools .btn { min-width: 96px; font-size: 14px; }
 .library-tools .academy-text-link {
@@ -112,13 +113,18 @@
 .problem-list tbody tr:last-child { border-bottom: 0; }
 .problem-list td { font-size: 14px; color: #465153; overflow-wrap: anywhere; }
 .problem-list .problem-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; }
-.problem-number { color: #677472; font-size: 13px; font-variant-numeric: tabular-nums; }
-.problem-title { font-size: 16px; font-weight: 650; color: #1f2a2e; }
+.problem-number { color: var(--arena-muted); font-family: Consolas, monospace; font-size: 14px; font-variant-numeric: tabular-nums; }
+.problem-title { font-size: 16px; font-weight: 650; color: var(--arena-ink); }
 .problem-open { text-align: right; }
 .problem-open a { min-height: 38px; white-space: nowrap; }
 .problem-attempts { font-variant-numeric: tabular-nums; }
 .problem-attempt-label { display: none; }
 .problem-count-link { display: inline-grid; min-height: 36px; min-width: 36px; place-items: center; color: #375f7e; border-radius: 8px; }
+@media (pointer: coarse) {
+  .collection-panel :is(.arena-filter-link, .btn, .problem-count-link, .arena-badge-action),
+  .list-pagination a.btn { min-height: 44px; min-width: 44px; }
+  .library-tools .field:is(input,select) { font-size: 16px; }
+}
 .problem-count-link:is(:hover,:focus-visible) { background: #ffffffc9; text-decoration: underline; text-underline-offset: 3px; }
 .problem-entry .arena-badge-action { min-height: 30px; }
 .problem-entry .problem-open svg { transition: transform 160ms var(--ease-out-quart); }
