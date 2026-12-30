@@ -247,15 +247,19 @@ export function AssignmentPublishingWorkspace({
   }
 
   function scrollToStudent(studentId: number) {
-    document.getElementById(`bulk-assignment-student-${studentId}`)?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-      block: "center",
+    if (!filteredStudents.some(student => student.id === studentId)) setKeyword("");
+    window.requestAnimationFrame(() => {
+      const row = document.getElementById(`bulk-assignment-student-${studentId}`);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "center",
+      });
     });
   }
 
   async function publishAssignments() {
+    if (pending) return;
     setError("");
     setCreatedAssignments([]);
     setServerConflicts([]);
@@ -302,7 +306,7 @@ export function AssignmentPublishingWorkspace({
         headers: { "Content-Type": "application/json", "X-OJ-Staff": operator },
         method: "POST",
       });
-      const data = await response.json().catch(() => ({}));
+      const data = await response.json();
       if (!response.ok) {
         if (response.status === 409 && Array.isArray(data.conflicts)) {
           const conflicts = data.conflicts as ServerConflict[];
@@ -323,10 +327,13 @@ export function AssignmentPublishingWorkspace({
           );
           if (firstAffectedStudent) scrollToStudent(firstAffectedStudent.id);
         }
-        throw new Error(data.error ?? "课后练习发布失败");
+        return setError(data.error || "课后练习发布失败");
       }
 
-      setCreatedAssignments(data.assignments ?? []);
+      if (!Array.isArray(data?.assignments) || data.assignments.length !== selectedStudents.length ||
+        !selectedStudents.every(student => data.assignments.some((row: CreatedAssignment) =>
+          row.studentId === student.id && Number.isInteger(row.id)))) throw new Error();
+      setCreatedAssignments(data.assignments);
       setSelectedStudentIds([]);
       setActiveStudentId(null);
       setCommonProblems([]);
@@ -337,8 +344,8 @@ export function AssignmentPublishingWorkspace({
       setDueAt("");
       setKeyword("");
       router.refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "课后练习发布失败");
+    } catch {
+      setError("未收到完整发布结果，请先检查发布记录。已保留名单和题单。");
     } finally {
       setPending(false);
     }
@@ -347,8 +354,7 @@ export function AssignmentPublishingWorkspace({
   return (
     <section className="surface">
       <div className="border-b border-ink-950/10 p-5 md:p-6">
-        <p className="arena-kicker">Assignment Publisher</p>
-        <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-2xl font-black">批量布置课后练习</h2>
             <p className="mt-1 text-sm font-semibold text-ink-600">
@@ -361,7 +367,7 @@ export function AssignmentPublishingWorkspace({
         </div>
       </div>
 
-      <div className="grid gap-6 p-5 md:p-6 xl:grid-cols-[minmax(320px,0.78fr)_minmax(0,1.22fr)]">
+      <fieldset aria-label="课后练习发布设置" disabled={pending} className="grid min-w-0 gap-6 p-4 md:p-6 xl:grid-cols-[minmax(320px,0.78fr)_minmax(0,1.22fr)]">
         <div className="min-w-0">
           <ViewportCenteredStickyPanel enabled>
             <StudentSelector
@@ -498,7 +504,7 @@ export function AssignmentPublishingWorkspace({
             </p>
           ) : null}
           {createdAssignments.length ? (
-            <div className="border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+            <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
               <p className="flex items-center gap-2 text-sm font-black">
                 <Check size={17} /> 已成功发布 {createdAssignments.length} 份课后练习
               </p>
@@ -517,6 +523,7 @@ export function AssignmentPublishingWorkspace({
           ) : null}
           <button
             className="btn btn-primary w-full"
+            aria-busy={pending}
             disabled={pending}
             onClick={() => void publishAssignments()}
             type="button"
@@ -527,7 +534,7 @@ export function AssignmentPublishingWorkspace({
               : `确认发布给 ${selectedStudentIds.length} 名学生`}
           </button>
         </div>
-      </div>
+      </fieldset>
     </section>
   );
 }
@@ -563,9 +570,8 @@ function StudentSelector({
   serverConflicts: ServerConflict[];
   students: AssignmentStudentOption[];
 }) {
-  const serverConflictIds = new Set(
-    serverConflicts.map((conflict) => conflict.studentId),
-  );
+  const serverConflictMap = new Map(serverConflicts.map(conflict => [conflict.studentId, conflict.problems]));
+  const selectedHere = filteredStudents.filter(student => selectedIdSet.has(student.id)).length;
   return (
     <div>
       <div className="flex items-end justify-between gap-3">
@@ -597,13 +603,16 @@ function StudentSelector({
         </label>
       </div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-ink-600">
-        <span>当前 {filteredStudents.length} / 共 {students.length} 名学生</span>
+        <div role="status" className="grid gap-1 text-sm tabular-nums">
+          <span>当前 {filteredStudents.length} / 共 {students.length} 名学生</span>
+          <span className="text-steel">当前结果已选 {selectedHere} 人 · 总计已选 {selectedIdSet.size} 人</span>
+        </div>
         <span className="flex gap-2">
-          <button className="text-steel hover:text-clay" onClick={onSelectAll} type="button">
+          <button className="min-h-10 text-steel hover:text-clay" disabled={!filteredStudents.length || selectedHere === filteredStudents.length} onClick={onSelectAll} type="button">
             全选当前结果
           </button>
           <button
-            className="text-ink-500 hover:text-rose-700 disabled:opacity-40"
+            className="min-h-10 text-ink-500 hover:text-rose-700 disabled:opacity-40"
             disabled={!selectedStudentIds.length}
             onClick={onClear}
             type="button"
@@ -612,12 +621,13 @@ function StudentSelector({
           </button>
         </span>
       </div>
-      <div className="mt-3 max-h-[38rem] overflow-auto border border-ink-950/10 bg-white/60 xl:max-h-[29rem]">
+      <div className="mt-2 max-h-[38rem] overflow-auto rounded-lg border border-ink-950/10 bg-white/60 xl:max-h-[29rem]">
         {filteredStudents.length ? (
           filteredStudents.map((student) => {
             const selected = selectedIdSet.has(student.id);
             const conflicts = selected ? conflictProblemsFor(student) : [];
-            const serverConflict = serverConflictIds.has(student.id);
+            const serverConflict = selected ? serverConflictMap.get(student.id) : undefined;
+            const conflictTitles = (serverConflict ?? conflicts).map(problem => problem.title);
             const customized = hasStudentAssignmentCustomization(
               customizationFor(student.id),
             );
@@ -631,20 +641,23 @@ function StudentSelector({
                       : "bg-white/50"
                 }`}
                 id={`bulk-assignment-student-${student.id}`}
+                tabIndex={-1}
                 key={student.id}
               >
                 <div className="flex items-center gap-3">
                   <input
                     aria-label={`选择学生 ${student.username}`}
+                    aria-describedby={conflictTitles.length ? `bulk-conflict-${student.id}` : undefined}
+                    id={`bulk-checkbox-${student.id}`}
                     checked={selected}
                     className="h-5 w-5 accent-[#496e86]"
                     onChange={() => onToggle(student.id)}
                     type="checkbox"
                   />
                   <span className="min-w-0 flex-1">
-                    <b className="block truncate text-sm text-ink-950">
+                    <label htmlFor={`bulk-checkbox-${student.id}`} className="block cursor-pointer text-sm font-bold text-ink-950 [overflow-wrap:anywhere]">
                       {student.username}
-                    </b>
+                    </label>
                     {selected ? (
                       <span className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-bold text-ink-600">
                         <span>最终 {finalProblemsFor(student.id).length} 题</span>
@@ -662,6 +675,7 @@ function StudentSelector({
                   {selected ? (
                     <button
                       className="btn btn-secondary px-3 py-2 text-xs"
+                      aria-label={`个性化 · ${student.username}`}
                       onClick={() => onCustomize(student.id)}
                       type="button"
                     >
@@ -669,9 +683,9 @@ function StudentSelector({
                     </button>
                   ) : null}
                 </div>
-                {selected && conflicts.length ? (
-                  <p className="mt-2 pl-8 text-xs font-bold leading-5 text-rose-700">
-                    其他未完成任务中：{conflicts.map((problem) => problem.title).join("、")}
+                {selected && conflictTitles.length ? (
+                  <p id={`bulk-conflict-${student.id}`} className="mt-2 pl-8 text-sm font-semibold leading-5 text-rose-700 [overflow-wrap:anywhere]">
+                    其他未完成任务中：{conflictTitles.join("、")}
                   </p>
                 ) : null}
               </div>
@@ -754,28 +768,34 @@ function PersonalizedProblemDraft({
   student: AssignmentStudentOption;
 }) {
   const removedIds = new Set(customization.removedCommonProblemIds);
+  const retained = commonProblems.filter(problem => !removedIds.has(problem.id));
   return (
-    <div className="border-2 border-steel/30 bg-[#f7fafb] p-4">
+    <div className="min-w-0 rounded-xl border border-steel/30 bg-[var(--arena-info-bg)] p-3 sm:p-4">
       <div className="flex items-start gap-3">
         <span className="grid h-9 w-9 flex-none place-items-center bg-steel text-white">
           <UserRound size={18} />
         </span>
-        <div>
-          <p className="arena-kicker">Personalized List</p>
-          <h3 className="mt-1 text-lg font-black">{student.username} · 最终 {finalProblems.length} 题</h3>
+        <div className="min-w-0">
+          <h3 className="text-lg font-bold [overflow-wrap:anywhere]">{student.username} · 最终 {finalProblems.length} 题</h3>
           <p className="mt-1 text-xs font-semibold text-ink-600">
             最终顺序为保留的公共题，再接个性化新增题。
           </p>
         </div>
       </div>
 
-      <div className="mt-4 divide-y divide-ink-950/10 border border-ink-950/10 bg-white">
-        {commonProblems.map((problem, index) => {
+      <div role="status" className="mt-3 flex flex-wrap gap-2 text-sm">
+        <UiBadge tone="info">公共保留 {retained.length}</UiBadge>
+        <UiBadge tone="neutral">个人移除 {removedIds.size}</UiBadge>
+        <UiBadge tone="accent">个人新增 {customization.addedProblems.length}</UiBadge>
+        {(finalProblems.length > 10 || !finalProblems.length) && <UiBadge tone="danger">每人需 1 至 10 题</UiBadge>}
+      </div>
+      <div className="mt-3 divide-y divide-ink-950/10 rounded-lg border border-ink-950/10 bg-white">
+        {commonProblems.map((problem) => {
           const removed = removedIds.has(problem.id);
           const invalid = invalidProblemIds.has(problem.id);
           return (
             <div
-              className={`flex items-center gap-3 p-3 ${
+              className={`flex flex-wrap items-center gap-2 p-3 ${
                 invalid
                   ? "bg-rose-50"
                   : removed
@@ -785,14 +805,14 @@ function PersonalizedProblemDraft({
               key={problem.id}
             >
               <span className="data-number w-6 text-center text-xs font-black text-steel">
-                {index + 1}
+                {removed ? "—" : retained.findIndex(item => item.id === problem.id) + 1}
               </span>
-              <span className="min-w-0 flex-1">
-                <b className={`block truncate text-sm ${removed ? "line-through" : ""}`}>
+              <span className="min-w-0 flex-[1_1_8rem]">
+                <b className={`block text-sm [overflow-wrap:anywhere] ${removed ? "line-through" : ""}`}>
                   {problem.title}
                 </b>
                 <span className={`text-[11px] font-bold ${invalid ? "text-rose-700" : "text-ink-600"}`}>
-                  {invalid ? "题目已失效，请移除" : "公共题"}
+                  {removed ? "已从个人题单移除" : invalid ? "题目已失效，请移除" : "公共题"}
                 </span>
               </span>
               <button
@@ -816,7 +836,7 @@ function PersonalizedProblemDraft({
             key={problem.id}
           >
             <span className="data-number w-6 text-center text-xs font-black text-clay">
-              +{index + 1}
+              {retained.length + index + 1}
             </span>
             <span className="min-w-0 flex-1">
               <b className="block truncate text-sm">{problem.title}</b>

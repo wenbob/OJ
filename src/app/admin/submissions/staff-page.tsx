@@ -1,3 +1,4 @@
+import "@/components/recordTable.css";
 // Shared server page for administrator and teacher shells.
 import { InitialContent } from "@/components/InitialContent";
 import { AcademyEmptyState } from "@/components/AcademyEmptyState";
@@ -85,7 +86,7 @@ async function SubmissionsContent({ role, searchParams }: PageProps & { role: St
             查看考试提交
           </Link>
         </div>
-        <form className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-6" method="GET">
+        <form className="record-filters mt-5 grid gap-3" method="GET">
           <label className="grid gap-2 text-sm font-bold text-ink-800">
             用户名
             <input
@@ -154,7 +155,7 @@ async function SubmissionsContent({ role, searchParams }: PageProps & { role: St
               type="date"
             />
           </label>
-          <div className="flex flex-wrap gap-2 md:col-span-2 xl:col-span-6">
+          <div className="flex flex-wrap gap-2 col-span-full">
             <button className="btn btn-primary" type="submit">
               筛选
             </button>
@@ -169,7 +170,7 @@ async function SubmissionsContent({ role, searchParams }: PageProps & { role: St
         <div className="border-b border-ink-950/10 p-5">
           <h2 className="text-xl font-black">记录列表</h2>
         </div>
-        <div className="overflow-x-auto">
+        <div className="record-table overflow-x-auto">
           <table className="w-full min-w-[1160px] border-collapse">
             <thead>
               <tr className="border-b border-ink-950/10 bg-white/55 text-left">
@@ -187,12 +188,12 @@ async function SubmissionsContent({ role, searchParams }: PageProps & { role: St
             <tbody>
               {submissions.map((submission) => (
                 <tr className="border-b border-ink-950/10" key={submission.id}>
-                  <td className="px-5 py-4 text-sm font-black">{submission.id}</td>
-                  <td className="px-5 py-4 font-black">{submission.user.username}</td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="ID" className="px-5 py-4 text-sm font-black">{submission.id}</td>
+                  <td data-label="用户名" className="px-5 py-4 font-black">{submission.user.username}</td>
+                  <td data-label="角色" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {submission.user.role}
                   </td>
-                  <td className="px-5 py-4 font-black">
+                  <td data-label="题目" className="px-5 py-4 font-black">
                     <Link
                       className="hover:text-steel"
                       href={`${basePath}/practice/problems/${submission.problem.id}`}
@@ -200,19 +201,19 @@ async function SubmissionsContent({ role, searchParams }: PageProps & { role: St
                       {submission.problem.title}
                     </Link>
                   </td>
-                  <td className="px-5 py-4">
+                  <td data-label="状态" className="px-5 py-4">
                     <StatusBadge status={submission.status} />
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="测试点" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {submission.passedCount}/{submission.totalCount}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="运行时间" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {formatRuntime(submission.runtimeMs)}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="提交时间" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {formatDate(submission.createdAt)}
                   </td>
-                  <td className="px-5 py-4 text-right">
+                  <td data-label="操作" className="px-5 py-4 text-right">
                     <div className="flex justify-end gap-2">
                       <CopyCodeButton
                         endpoint={`/api/admin/submissions/${submission.id}`}

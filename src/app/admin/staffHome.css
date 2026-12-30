@@ -19,6 +19,7 @@
 .overview-caption .academy-illustration { width: 98px; height: 98px; }
 .overview-caption p { margin-top: 6px; color: #516978; font-size: 13px; }
 .staff-overview dl { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+.staff-overview[data-role=teacher] dl { grid-template-columns: repeat(3, minmax(0,1fr)); }
 .staff-overview dl > div { display: grid; gap: 4px; padding-inline: 8px; text-align: center; border-left: 1px solid #35576b26; }
 .staff-overview dt { font-size: 14px; color: #476274; }
 .staff-overview dd { font-size: clamp(23px, 2.6cqi, 30px); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
@@ -27,21 +28,21 @@
 .staff-entry {
   display: flex;
   padding: 20px 18px;
-  transition: border-color 170ms, box-shadow 170ms, background-color 170ms;
+  transition: border-color 120ms, box-shadow 140ms, background-color 120ms;
 }
 .staff-entry-content { width: 100%; display: flex; gap: 14px; align-items: center; }
 .staff-entry .academy-staff-entry-icon { flex: none; color: #426780; border: 0; background: #edf3f6; border-radius: 11px; }
 .staff-entry-copy { min-width: 0; flex: 1; }
 .staff-entry-copy h3 { font-size: 16px; line-height: 1.4; }
 .staff-entry-copy p { margin-top: 5px; font-size: 13px; color: #5c675f; line-height: 1.55; }
-.staff-entry-arrow { flex: none; color: #67808b; transition: transform 170ms var(--ease-out-quart); }
+.staff-entry-arrow { flex: none; color: #67808b; transition: color 120ms; }
 .staff-history .staff-entry { padding-block: 15px; }
 .staff-history .staff-entry strong { color: #375d73; font-size: 20px; }
 .staff-entry:focus-visible { border-color: var(--control-focus); }
 .staff-entry:active { background: #edf2f2; }
 @media (hover: hover) and (pointer: fine) {
   .staff-entry:hover { border-color: #b3c6ce; box-shadow: var(--control-raised); }
-  .staff-entry:hover .staff-entry-arrow { transform: translateX(2px); color: #365d77; }
+  .staff-entry:hover .staff-entry-arrow { color: #365d77; }
   .staff-entry:hover .academy-staff-entry-icon { background: #dfecef; }
 }
 @container dashboard (min-width: 571px) and (max-width: 1029px) {
@@ -66,7 +67,9 @@
 @container dashboard (max-width: 570px) {
   .home-title .arena-heading { font-size: 21px; }
   .staff-overview dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 0; }
-  .staff-overview dl > div:nth-child(odd) { border-left: none; }
+  .staff-overview[data-role=admin] dl > div:nth-child(odd) { border-left: none; }
+  .staff-overview[data-role=teacher] dl > div { padding-inline: 3px; text-align: center; }
+  .staff-overview[data-role=teacher] dt { font-size: 13px; }
   .staff-overview dl > div { text-align: left; padding-inline: 18px; }
   .staff-overview dt { font-size: 13px; }
   .staff-links { margin-top: 20px; }

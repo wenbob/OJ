@@ -1,11 +1,14 @@
 "use client";
 
+import { useManagementConfirm } from "../_components/ManagementConfirm";
+import { useManagementEditor } from "../_components/useManagementEditor";
 import { UiBadge } from "@/components/UiBadge";
 import { PageHeading } from "@/components/PageHeading";
 import {
   Eye,
   EyeOff,
   KeyRound,
+  LoaderCircle,
   Pencil,
   Plus,
   Save,
@@ -43,6 +46,10 @@ type UserItem = {
   submissions?: number;
   _count?: { submissions: number };
 };
+
+function roleLabel(role: string) {
+  return role === "student" ? "学生" : role === "teacher" ? "老师" : role === "admin" ? "管理员" : role;
+}
 
 const blankForm = {
   aiAccessEnabled: false,
@@ -85,9 +92,14 @@ export function UserManager({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [pending, setPending] = useState(false);
-  const [rowPendingId, setRowPendingId] = useState<number | null>(null);
-  const [bulkPending, setBulkPending] = useState(false);
+  const { open: editorOpen, panel, show, hide } = useManagementEditor();
+  const { confirmAction, confirmation } = useManagementConfirm();
+  const [action, setAction] = useState("");
+  const [listError, setListError] = useState("");
+  const [feedbackId, setFeedbackId] = useState<number | null>(null);
+  const [editingRole, setEditingRole] = useState("");
+  const locked = useRef(false);
+  const pending = action === "save";
   const [query, setQuery] = useState("");
   const [listPending, setListPending] = useState(false);
   const [selectedStudentIds, setSelectedStudentIds] = useState<Set<number>>(
@@ -96,9 +108,7 @@ export function UserManager({
   const [studentObjectiveAiGloballyEnabled, setStudentObjectiveAiGloballyEnabled] =
     useState(initialStudentObjectiveAiGloballyEnabled);
   const [showPassword, setShowPassword] = useState(false);
-  const [stickyTop, setStickyTop] = useState(16);
-  const formPanelRef = useRef<HTMLFormElement>(null);
-  const usernameInputRef = useRef<HTMLInputElement>(null);
+  const listBlocked = Boolean(action) || listPending || Boolean(listError) || editorOpen;
   const listRequestIdRef = useRef(0);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const visibleUsers = users;
@@ -109,38 +119,6 @@ export function UserManager({
   const allVisibleStudentsSelected =
     visibleStudentIds.length > 0 &&
     visibleStudentIds.every((id) => selectedStudentIds.has(id));
-
-  useEffect(() => {
-    const panel = formPanelRef.current;
-    if (!panel) return;
-    const desktopQuery = window.matchMedia("(min-width: 1024px)");
-
-    const updateStickyTop = () => {
-      if (!desktopQuery.matches) {
-        setStickyTop(16);
-        return;
-      }
-      const viewportHeight =
-        window.visualViewport?.height ?? window.innerHeight;
-      const availableHeight = Math.max(320, viewportHeight - 32);
-      const panelHeight = Math.min(panel.scrollHeight, availableHeight);
-      setStickyTop(Math.max(16, Math.round((viewportHeight - panelHeight) / 2)));
-    };
-
-    const observer = new ResizeObserver(updateStickyTop);
-    observer.observe(panel);
-    desktopQuery.addEventListener("change", updateStickyTop);
-    window.addEventListener("resize", updateStickyTop);
-    window.visualViewport?.addEventListener("resize", updateStickyTop);
-    updateStickyTop();
-
-    return () => {
-      observer.disconnect();
-      desktopQuery.removeEventListener("change", updateStickyTop);
-      window.removeEventListener("resize", updateStickyTop);
-      window.visualViewport?.removeEventListener("resize", updateStickyTop);
-    };
-  }, []);
 
   useEffect(
     () => () => {
@@ -160,35 +138,41 @@ export function UserManager({
     if (queryValue.trim()) params.set("q", queryValue.trim());
     const requestId = ++listRequestIdRef.current;
     setListPending(true);
+    setListError("");
     try {
       const response = await fetch(`/api/admin/users?${params.toString()}`);
       const data = await response.json();
-      if (response.ok && requestId === listRequestIdRef.current) {
-        setUsers(
-          data.users.map((item: UserItem) => ({
-            ...item,
-            aiAccessEnabled:
-              item.aiAccessEnabled ?? item.studentProfile?.aiAccessEnabled ?? false,
-            objectiveAiAccessEnabled:
-              item.objectiveAiAccessEnabled ??
-              item.studentProfile?.objectiveAiAccessEnabled ??
-              false,
-            customTitle:
-              item.customTitle ?? item.studentProfile?.customTitle ?? "",
-            submissions: item.submissions ?? item._count?.submissions ?? 0,
-          })),
-        );
-        setPagination({
-          page: data.page,
-          pageSize: data.pageSize,
-          total: data.total,
-          totalPages: data.totalPages,
-        });
-        setSelectedStudentIds(new Set());
-        setStudentObjectiveAiGloballyEnabled(
-          data.studentObjectiveAiGloballyEnabled === true,
-        );
+      if (requestId !== listRequestIdRef.current) return;
+      if (!response.ok || !Array.isArray(data?.users)) {
+        setListError("账号列表未能更新，当前仍显示上次结果。");
+        return;
       }
+      setUsers(
+        data.users.map((item: UserItem) => ({
+          ...item,
+          aiAccessEnabled:
+            item.aiAccessEnabled ?? item.studentProfile?.aiAccessEnabled ?? false,
+          objectiveAiAccessEnabled:
+            item.objectiveAiAccessEnabled ??
+            item.studentProfile?.objectiveAiAccessEnabled ??
+            false,
+          customTitle:
+            item.customTitle ?? item.studentProfile?.customTitle ?? "",
+          submissions: item.submissions ?? item._count?.submissions ?? 0,
+        })),
+      );
+      setPagination({
+        page: data.page,
+        pageSize: data.pageSize,
+        total: data.total,
+        totalPages: data.totalPages,
+      });
+      setSelectedStudentIds(new Set());
+      setStudentObjectiveAiGloballyEnabled(
+        data.studentObjectiveAiGloballyEnabled === true,
+      );
+    } catch {
+      if (requestId === listRequestIdRef.current) setListError("账号列表未能更新，当前仍显示上次结果。");
     } finally {
       if (requestId === listRequestIdRef.current) setListPending(false);
     }
@@ -196,15 +180,21 @@ export function UserManager({
 
   function updateSearch(nextQuery: string) {
     setQuery(nextQuery);
+    setListPending(true);
+    setError("");
+    setMessage("");
+    listRequestIdRef.current++;
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     searchTimerRef.current = setTimeout(() => {
       void reload({ page: 1, queryValue: nextQuery });
     }, 300);
   }
 
-  function editUser(user: UserItem) {
+  function editUser(user: UserItem, trigger: HTMLElement) {
     if (viewerRole !== "admin") return;
     setEditingId(user.id);
+    setEditingRole(user.role);
+    show(trigger);
     setForm({
       aiAccessEnabled: user.aiAccessEnabled ?? false,
       objectiveAiAccessEnabled: user.objectiveAiAccessEnabled ?? false,
@@ -217,17 +207,59 @@ export function UserManager({
     setShowPassword(false);
     setError("");
     setMessage("");
-    window.requestAnimationFrame(() => {
-      formPanelRef.current?.scrollTo({ top: 0 });
-      usernameInputRef.current?.focus({ preventScroll: true });
-    });
   }
 
   function resetForm() {
     setEditingId(null);
+    hide();
     setForm(createBlankForm(viewerRole));
     setShowPassword(false);
     setError("");
+  }
+
+  async function writeUser({
+    key, id = null, endpoint, method, payload, success,
+  }: {
+    key: string;
+    id?: number | null;
+    endpoint: string;
+    method: "POST" | "PUT" | "DELETE" | "PATCH";
+    payload?: object;
+    success: string;
+  }) {
+    if (locked.current) return;
+    locked.current = true;
+    setAction(key);
+    setFeedbackId(id);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch(endpoint, {
+        method,
+        headers: payload ? { "Content-Type": "application/json" } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      const data = await response.json();
+      if (!response.ok && typeof data?.error === "string") {
+        setError(data.error);
+        return;
+      }
+      const confirmed = key.startsWith("bulk:")
+        ? data?.profile === "objective" && Number.isInteger(data.updatedCount)
+        : method === "DELETE" || key.startsWith("reset:")
+          ? data?.ok === true
+          : Number.isInteger(data?.user?.id) && (id === null || id === data.user.id);
+      if (!response.ok || !confirmed) throw new Error("Unconfirmed mutation");
+      if (key === "save") resetForm();
+      if (method === "DELETE") setFeedbackId(null);
+      setMessage(success);
+      if (!key.startsWith("reset:")) await reload();
+    } catch {
+      setError("未能确认操作结果，请先核对账号状态，避免重复操作。");
+    } finally {
+      locked.current = false;
+      setAction("");
+    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -270,9 +302,15 @@ export function UserManager({
       setError("自定义头衔不能超过 20 个字符");
       return;
     }
-    setPending(true);
-    setError("");
-    setMessage("");
+    if (editingId && (form.password || editingRole !== form.role)) {
+      if (!await confirmAction({
+        title: "确认修改账号「" + form.username + "」？",
+        details: (editingRole !== form.role ? "将角色由 " + roleLabel(editingRole) + " 改为 " + roleLabel(form.role) + "。" : "")
+          + (form.password ? "将使用新密码。" : "") + "保存后该账号所有登录会话都会失效。",
+        action: "确认修改",
+        destructive: true,
+      })) return;
+    }
     const payload =
       viewerRole === "teacher"
         ? {
@@ -289,78 +327,40 @@ export function UserManager({
             username: form.username,
           };
 
-    const response = await fetch(
-      editingId ? `/api/admin/users/${editingId}` : "/api/admin/users",
-      {
-        method: editingId ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      },
-    );
-    const data = await response.json();
-    setPending(false);
-
-    if (!response.ok) {
-      setError(data.error ?? "保存失败");
-      return;
-    }
-
-    resetForm();
-    await reload();
-    setMessage(
-      viewerRole === "teacher"
-        ? `学生已创建，初始密码为 ${TEACHER_STUDENT_INITIAL_PASSWORD}。`
-        : editingId
-          ? "用户信息已保存。"
-          : "用户已创建。",
-    );
+    await writeUser({
+      key: "save", id: editingId, endpoint: editingId ? "/api/admin/users/" + editingId : "/api/admin/users",
+      method: editingId ? "PUT" : "POST", payload,
+      success: viewerRole === "teacher"
+        ? "学生 " + form.username + " 已创建，初始密码为 " + TEACHER_STUDENT_INITIAL_PASSWORD + "。"
+        : form.username + (editingId ? " 的信息已保存。" : " 已创建。"),
+    });
   }
 
   async function deleteUser(user: UserItem) {
-    if (viewerRole !== "admin") return;
-    if (!confirm(`确定要删除用户 ${user.username} 吗？该操作无法恢复。`)) return;
-    const response = await fetch(`/api/admin/users/${user.id}`, { method: "DELETE" });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      setError(data.error ?? "删除失败");
-      return;
-    }
-    await reload();
+    if (viewerRole !== "admin" || listBlocked) return;
+    if (!await confirmAction({
+      title: "删除账号「" + user.username + "」？",
+      details: "账号删除后将无法登录，此操作无法撤销。请先核对账号与角色。",
+      objects: ["#" + user.id + " · " + user.username + " · " + roleLabel(user.role)],
+      action: "确认删除",
+      destructive: true,
+    })) return;
+    await writeUser({
+      key: "delete:" + user.id, id: user.id, endpoint: "/api/admin/users/" + user.id,
+      method: "DELETE", success: "已删除账号 " + user.username + "。",
+    });
   }
 
-  async function toggleAiAccess(
-    user: UserItem,
-    profile: "programming" | "objective",
-  ) {
-    if (rowPendingId !== null) return;
-
-    setRowPendingId(user.id);
-    setError("");
-    setMessage("");
-    const field =
-      profile === "programming"
-        ? "aiAccessEnabled"
-        : "objectiveAiAccessEnabled";
-    const nextEnabled = !Boolean(user[field]);
-    const response = await fetch(`/api/admin/users/${user.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ [field]: nextEnabled }),
+  async function toggleAiAccess(user: UserItem, profile: "programming" | "objective") {
+    if (listBlocked) return;
+    const field = profile === "programming" ? "aiAccessEnabled" : "objectiveAiAccessEnabled";
+    const next = !user[field];
+    await writeUser({
+      key: profile + ":" + user.id, id: user.id, endpoint: "/api/admin/users/" + user.id,
+      method: "PATCH", payload: { [field]: next },
+      success: "已" + (next ? "开启" : "关闭") + "学生 " + user.username + " 的"
+        + (profile === "programming" ? "编程" : "选择判断") + " AI 权限。",
     });
-    const data = await response.json().catch(() => ({}));
-    setRowPendingId(null);
-
-    if (!response.ok) {
-      setError(data.error ?? "AI 权限更新失败");
-      return;
-    }
-
-    await reload();
-    setMessage(
-      `已${nextEnabled ? "开启" : "关闭"}学生 ${user.username} 的${
-        profile === "programming" ? "编程" : "选择判断"
-      } AI 权限。`,
-    );
   }
 
   function toggleVisibleStudents() {
@@ -376,73 +376,57 @@ export function UserManager({
   }
 
   async function bulkUpdateObjectiveAi(enabled: boolean) {
-    const userIds = Array.from(selectedStudentIds);
-    if (userIds.length === 0 || bulkPending) return;
-    if (
-      !confirm(
-        `确认${enabled ? "开启" : "关闭"}已选 ${userIds.length} 名学生的选择判断 AI 权限吗？`,
-      )
-    ) {
-      return;
-    }
-    setBulkPending(true);
-    setError("");
-    setMessage("");
-    const response = await fetch("/api/admin/users/ai-access/bulk", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled, profile: "objective", userIds }),
+    const selected = users.filter(user => user.role === "student" && selectedStudentIds.has(user.id));
+    if (!selected.length || listBlocked || selected.length !== selectedStudentIds.size) return;
+    const verb = enabled ? "开启" : "关闭";
+    if (!await confirmAction({
+      title: "为本页 " + selected.length + " 名学生" + verb + "选择判断 AI？",
+      details: "仅调整选择判断 AI 权限，编程 AI 权限保持不变。",
+      objects: selected.map(user => user.username),
+      action: "确认" + verb,
+      destructive: !enabled,
+    })) return;
+    await writeUser({
+      key: "bulk:" + enabled, endpoint: "/api/admin/users/ai-access/bulk", method: "PATCH",
+      payload: { enabled, profile: "objective", userIds: selected.map(user => user.id) },
+      success: "已" + verb + " " + selected.length + " 名学生的选择判断 AI 权限。",
     });
-    const data = await response.json().catch(() => ({}));
-    setBulkPending(false);
-    if (!response.ok) {
-      setError(data.error ?? "批量更新选择判断 AI 权限失败");
-      return;
-    }
-    setSelectedStudentIds(new Set());
-    await reload();
-    setMessage(
-      `已${enabled ? "开启" : "关闭"} ${data.updatedCount ?? userIds.length} 名学生的选择判断 AI 权限。`,
-    );
   }
 
   async function resetStudentPassword(user: UserItem) {
-    if (viewerRole !== "teacher" || rowPendingId !== null) return;
-    if (
-      !confirm(
-        `确认将学生“${user.username}”的密码重置为 ${TEACHER_STUDENT_INITIAL_PASSWORD} 吗？该学生当前登录会话将失效。`,
-      )
-    ) {
-      return;
-    }
-
-    setRowPendingId(user.id);
-    setError("");
-    setMessage("");
-    const response = await fetch(
-      `/api/admin/users/${user.id}/reset-password`,
-      { method: "POST" },
-    );
-    const data = await response.json().catch(() => ({}));
-    setRowPendingId(null);
-
-    if (!response.ok) {
-      setError(data.error ?? "密码重置失败");
-      return;
-    }
-
-    setMessage(
-      `学生 ${user.username} 的密码已重置为 ${TEACHER_STUDENT_INITIAL_PASSWORD}。`,
-    );
+    if (viewerRole !== "teacher" || listBlocked) return;
+    if (!await confirmAction({
+      title: "重置「" + user.username + "」的密码？",
+      details: "密码将重置为 " + TEACHER_STUDENT_INITIAL_PASSWORD + "，该学生当前的登录会话会失效。",
+      action: "确认重置",
+      destructive: true,
+    })) return;
+    await writeUser({
+      key: "reset:" + user.id, id: user.id,
+      endpoint: "/api/admin/users/" + user.id + "/reset-password", method: "POST",
+      success: "学生 " + user.username + " 的密码已重置为 " + TEACHER_STUDENT_INITIAL_PASSWORD + "。",
+    });
   }
 
+  const feedback = error || message ? (
+    <p className="manage-response" role={error ? "alert" : "status"}>{error || message}</p>
+  ) : null;
+
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_420px]">
-      <section className="surface overflow-hidden">
+    <div className="manage-layout">
+      {confirmation}
+      <div className="manage-panels" data-edit-open={editorOpen}>
+      <section className="surface overflow-hidden manage-directory">
         <div className="border-b border-ink-950/10 p-5">
-          <PageHeading kind="users" className="">
-            {viewerRole === "admin" ? "用户管理" : "学生管理"}
-          </PageHeading>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <PageHeading kind="users">
+              {viewerRole === "admin" ? "用户管理" : "学生管理"}
+            </PageHeading>
+            <button type="button" className="btn btn-primary" disabled={Boolean(action) || editorOpen || listPending}
+              onClick={(e) => { resetForm(); setMessage(""); show(e.currentTarget); }}>
+              <Plus size={16} />{viewerRole === "teacher" ? "新增学生" : "新增用户"}
+            </button>
+          </div>
           <div
             className={`mt-4 border px-3 py-2 text-sm font-bold ${
               studentObjectiveAiGloballyEnabled
@@ -464,7 +448,10 @@ export function UserManager({
               <input
                 className="field w-full pl-10"
                 onChange={(event) => updateSearch(event.target.value)}
-                placeholder="搜索学生用户名"
+                type="search"
+                aria-label="搜索用户名"
+                disabled={Boolean(action) || editorOpen}
+                placeholder={viewerRole === "teacher" ? "搜索学生用户名" : "搜索用户名"}
                 value={query}
               />
             </label>
@@ -472,34 +459,38 @@ export function UserManager({
               <label className="inline-flex items-center gap-2">
                 <input
                   checked={allVisibleStudentsSelected}
-                  disabled={visibleStudentIds.length === 0}
+                  disabled={listBlocked || visibleStudentIds.length === 0}
+                  ref={node => { if (node) node.indeterminate = selectedStudentIds.size > 0 && !allVisibleStudentsSelected; }}
                   onChange={toggleVisibleStudents}
                   type="checkbox"
                 />
                 全选当前页
               </label>
               <span className="text-ink-500">
-                已选 {selectedStudentIds.size} 名学生
+                本页已选 {selectedStudentIds.size} 名学生
               </span>
               <button
                 className="btn btn-secondary px-3 py-2"
-                disabled={selectedStudentIds.size === 0 || bulkPending}
+                disabled={selectedStudentIds.size === 0 || listBlocked}
+                aria-busy={action === "bulk:true"}
                 onClick={() => void bulkUpdateObjectiveAi(true)}
                 type="button"
               >
-                批量开启选择判断 AI
+                {action === "bulk:true" ? "正在批量开启…" : "批量开启选择判断 AI"}
               </button>
               <button
                 className="btn btn-secondary px-3 py-2"
-                disabled={selectedStudentIds.size === 0 || bulkPending}
+                disabled={selectedStudentIds.size === 0 || listBlocked}
+                aria-busy={action === "bulk:false"}
                 onClick={() => void bulkUpdateObjectiveAi(false)}
                 type="button"
               >
-                批量关闭选择判断 AI
+                {action === "bulk:false" ? "正在批量关闭…" : "批量关闭选择判断 AI"}
               </button>
               {selectedStudentIds.size > 0 ? (
                 <button
                   className="text-xs font-black text-steel underline"
+                  disabled={Boolean(action)}
                   onClick={() => setSelectedStudentIds(new Set())}
                   type="button"
                 >
@@ -509,8 +500,13 @@ export function UserManager({
             </div>
           </div>
         </div>
+        {!editorOpen && (!feedbackId || !users.some(user => user.id === feedbackId)) ? <div className="px-5">{feedback}</div> : null}
+        {listError && <p role="alert" className="mx-5 my-2 flex flex-wrap items-center gap-2 text-sm">
+          {listError}
+          <button className="btn btn-secondary" type="button" onClick={() => void reload({ page: 1 })}>重新加载</button>
+        </p>}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1120px] border-collapse">
+          <table aria-busy={listPending} className="manage-table manage-users w-full border-collapse">
             <thead>
               <tr className="border-b border-ink-950/10 bg-white/55 text-left">
                 <th className="table-head px-3 py-3">选择</th>
@@ -533,6 +529,7 @@ export function UserManager({
                       <input
                         aria-label={`选择学生 ${user.username}`}
                         checked={selectedStudentIds.has(user.id)}
+                        disabled={listBlocked}
                         onChange={() =>
                           setSelectedStudentIds((current) => {
                             const next = new Set(current);
@@ -547,14 +544,14 @@ export function UserManager({
                       "-"
                     )}
                   </td>
-                  <td className="px-5 py-4 font-black">{user.username}</td>
+                  <td className="manage-title manage-account px-5 py-4 font-black">{user.username}</td>
                   <td className="px-5 py-4 text-sm font-semibold text-ink-700">
-                    {user.role}
+                    <span className="whitespace-nowrap">{roleLabel(user.role)}</span>
                   </td>
-                  <td className="px-5 py-4 text-sm font-bold">
+                  <td data-label="编程 AI" className="px-5 py-4 text-sm font-bold">
                     {user.role === "student" ? (
                       <UiBadge
-                        className={`inline-flex border px-2 py-1 text-xs font-black ${
+                        className={`inline-flex whitespace-nowrap border px-2 py-1 text-xs font-black ${
                           user.aiAccessEnabled
                             ? "border-moss/30 bg-moss/10 text-moss"
                             : "border-ink-950/10 bg-white/60 text-ink-500"
@@ -566,10 +563,10 @@ export function UserManager({
                       "-"
                     )}
                   </td>
-                  <td className="px-5 py-4 text-sm font-bold">
+                  <td data-label="选择判断 AI" className="px-5 py-4 text-sm font-bold">
                     {user.role === "student" ? (
                       <UiBadge
-                        className={`inline-flex border px-2 py-1 text-xs font-black ${
+                        className={`inline-flex whitespace-nowrap border px-2 py-1 text-xs font-black ${
                           user.objectiveAiAccessEnabled
                             ? "border-moss/30 bg-moss/10 text-moss"
                             : "border-ink-950/10 bg-white/60 text-ink-500"
@@ -584,7 +581,7 @@ export function UserManager({
                   <td className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {user.ranking ? (
                       <span>
-                        {user.ranking.displayTitle}
+                        <span className={user.customTitle ? "" : "whitespace-nowrap"}>{user.ranking.displayTitle}</span>
                         {user.customTitle ? (
                           <span className="ml-2 text-ink-500">自定义</span>
                         ) : null}
@@ -600,85 +597,64 @@ export function UserManager({
                           {user.ranking.tierTitle} · {user.ranking.points} 分
                         </p>
                         <p className="mt-1 text-xs text-ink-600">
-                          唯一 AC {user.ranking.acCount} 题 · AC {user.ranking.acceptedSubmissionCount} 次
+                          <span className="whitespace-nowrap">唯一 AC {user.ranking.acCount} 题</span> · <span className="whitespace-nowrap">AC {user.ranking.acceptedSubmissionCount} 次</span>
                         </p>
                       </div>
                     ) : (
                       "-"
                     )}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="提交" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {user.submissions ?? 0}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="创建" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {formatDate(user.createdAt)}
                   </td>
-                  <td className="px-5 py-4">
-                    <div className="flex justify-end gap-2">
+                  <td className="manage-controls px-5 py-4">
+                    <div className="manage-action-group flex justify-end gap-2">
                       {viewerRole === "teacher" ? (
                         <>
-                          <button
-                            className="btn btn-secondary px-3 py-2"
-                            disabled={rowPendingId !== null}
-                            onClick={() => toggleAiAccess(user, "programming")}
-                            type="button"
-                          >
-                            <ShieldCheck size={15} />
-                            {rowPendingId === user.id
-                              ? "处理中"
-                              : user.aiAccessEnabled
-                                ? "关闭编程 AI"
-                                : "开启编程 AI"}
-                          </button>
-                          <button
-                            className="btn btn-secondary px-3 py-2"
-                            disabled={rowPendingId !== null}
-                            onClick={() => toggleAiAccess(user, "objective")}
-                            type="button"
-                          >
-                            <ShieldCheck size={15} />
-                            {rowPendingId === user.id
-                              ? "处理中"
-                              : user.objectiveAiAccessEnabled
-                                ? "关闭选择 AI"
-                                : "开启选择 AI"}
-                          </button>
-                          <button
-                            className="btn btn-secondary px-3 py-2"
-                            disabled={rowPendingId !== null}
-                            onClick={() => resetStudentPassword(user)}
-                            type="button"
-                          >
+                          {(["programming", "objective"] as const).map(profile => {
+                            const waiting = action === profile + ":" + user.id;
+                            const enabled = profile === "programming" ? user.aiAccessEnabled : user.objectiveAiAccessEnabled;
+                            const name = profile === "programming" ? "编程 AI" : "选择 AI";
+                            return (
+                              <button key={profile} className="btn btn-secondary manage-permission"
+                                disabled={listBlocked} aria-busy={waiting}
+                                onClick={() => toggleAiAccess(user, profile)} type="button">
+                                {waiting ? <LoaderCircle className="ui-busy" aria-hidden size={15} /> : <ShieldCheck size={15} />}
+                                {waiting ? "正在" : ""}{enabled ? "关闭" : "开启"}{name}
+                              </button>
+                            );
+                          })}
+                          <button className="btn btn-secondary px-3 py-2"
+                            disabled={listBlocked} aria-busy={action === "reset:" + user.id}
+                            onClick={() => resetStudentPassword(user)} type="button">
                             <KeyRound size={15} />
-                            {rowPendingId === user.id
-                              ? "处理中"
-                              : "重置密码"}
+                            {action === "reset:" + user.id ? "正在重置" : "重置密码"}
                           </button>
                         </>
                       ) : (
                         <>
-                          <button
-                            className="btn btn-secondary px-3 py-2"
-                            onClick={() => editUser(user)}
-                            type="button"
-                          >
-                            <Pencil size={15} />
-                            编辑
+                          <button className="btn btn-secondary px-3 py-2"
+                            disabled={listBlocked} onClick={(e) => editUser(user, e.currentTarget)} type="button">
+                            <Pencil size={15} />编辑
                           </button>
-                          <button
-                            className="btn btn-danger px-3 py-2"
-                            onClick={() => deleteUser(user)}
-                            type="button"
-                          >
-                            <Trash2 size={15} />
-                            删除
+                          <button className="btn btn-danger px-3 py-2"
+                            disabled={listBlocked} aria-busy={action === "delete:" + user.id}
+                            onClick={() => deleteUser(user)} type="button">
+                            <Trash2 size={15} />{action === "delete:" + user.id ? "删除中" : "删除"}
                           </button>
                         </>
                       )}
                     </div>
+                    {!editorOpen && feedbackId === user.id && feedback}
                   </td>
                 </tr>
               ))}
+              {!visibleUsers.length && <tr><td colSpan={10} className="text-center text-sm text-ink-600">
+                {query ? "未找到匹配的账号，请调整搜索条件。" : "还没有可显示的账号。"}
+              </td></tr>}
             </tbody>
           </table>
         </div>
@@ -690,7 +666,7 @@ export function UserManager({
           <div className="flex gap-2">
             <button
               className="btn btn-secondary px-3 py-2"
-              disabled={listPending || pagination.page <= 1}
+              disabled={Boolean(action) || editorOpen || listPending || pagination.page <= 1}
               onClick={() => void reload({ page: pagination.page - 1 })}
               type="button"
             >
@@ -698,7 +674,7 @@ export function UserManager({
             </button>
             <button
               className="btn btn-secondary px-3 py-2"
-              disabled={listPending || pagination.page >= pagination.totalPages}
+              disabled={Boolean(action) || editorOpen || listPending || pagination.page >= pagination.totalPages}
               onClick={() => void reload({ page: pagination.page + 1 })}
               type="button"
             >
@@ -708,12 +684,9 @@ export function UserManager({
         </div>
       </section>
 
-      <form
-        className="surface p-5 lg:sticky lg:max-h-[calc(100dvh-2rem)] lg:self-start lg:overflow-y-auto"
-        onSubmit={save}
-        ref={formPanelRef}
-        style={{ top: stickyTop }}
-      >
+      <div ref={panel} className="manage-editor" hidden={!editorOpen}>
+      <form className="surface p-5" onSubmit={save} aria-busy={pending}>
+        <fieldset disabled={pending}>
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-xl font-black">
             {viewerRole === "teacher"
@@ -722,19 +695,16 @@ export function UserManager({
                 ? "编辑用户"
                 : "新增用户"}
           </h2>
-          {viewerRole === "admin" && editingId ? (
-            <button className="btn btn-secondary px-3 py-2" onClick={resetForm} type="button">
+          <button className="btn btn-secondary px-3 py-2" onClick={resetForm} type="button">
               <X size={15} />
-              取消
-            </button>
-          ) : null}
+            取消
+          </button>
         </div>
         <div className="mt-5 grid gap-4">
           <label className="grid gap-2 text-sm font-bold text-ink-800">
             用户名
             <input
               className="field"
-              ref={usernameInputRef}
               value={form.username}
               onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))}
             />
@@ -762,12 +732,14 @@ export function UserManager({
                     placeholder={editingId ? "留空则保持原密码" : "至少 8 位"}
                     type={showPassword ? "text" : "password"}
                     value={form.password}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const password = event.currentTarget.value;
                       setForm((current) => ({
                         ...current,
-                        password: event.target.value,
-                      }))
-                    }
+                        password,
+                        passwordConfirm: editingId && !password ? "" : current.passwordConfirm,
+                      }));
+                    }}
                   />
                   <button
                     aria-label={showPassword ? "隐藏新密码" : "显示新密码"}
@@ -815,9 +787,9 @@ export function UserManager({
                     }))
                   }
                 >
-                  <option value="student">student</option>
-                  <option value="teacher">teacher</option>
-                  <option value="admin">admin</option>
+                  <option value="student">学生</option>
+                  <option value="teacher">老师</option>
+                  <option value="admin">管理员</option>
                 </select>
               </label>
               <label className="grid gap-2 text-sm font-bold text-ink-800">
@@ -883,17 +855,8 @@ export function UserManager({
             </span>
           </label>
         </div>
-        {message ? (
-          <p className="mt-4 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
-            {message}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
-            {error}
-          </p>
-        ) : null}
-        <button className="btn btn-primary mt-5 w-full" disabled={pending} type="submit">
+        {editorOpen && feedback}
+        <button className="btn btn-primary mt-5 w-full" aria-busy={pending} disabled={pending} type="submit">
           {editingId ? <Save size={16} /> : <Plus size={16} />}
           {pending
             ? "保存中"
@@ -901,7 +864,10 @@ export function UserManager({
               ? "新增学生"
               : "保存用户"}
         </button>
+        </fieldset>
       </form>
+      </div>
+      </div>
     </div>
   );
 }

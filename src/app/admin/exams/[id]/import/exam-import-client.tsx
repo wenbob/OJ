@@ -79,9 +79,11 @@ const template = `# A+B 问题
 
 export function ExamImportClient({
   examId,
+  examTitle,
   examType,
 }: {
   examId: number;
+  examTitle: string;
   examType: ProblemType;
 }) {
   const router = useRouter();
@@ -94,64 +96,72 @@ export function ExamImportClient({
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [pending, setPending] = useState(false);
+  const [operation, setOperation] = useState<"read" | "parse" | "confirm" | null>(null);
+  const pending = operation !== null;
 
   async function onFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
-    setMarkdown(await file.text());
+    event.target.value = "";
+    setOperation("read");
+    try {
+      setMarkdown(await file.text());
+    } catch {
+      setError("无法读取这个文件，请重新选择。");
+      return;
+    } finally {
+      setOperation(null);
+    }
     setPreview([]);
     setParseErrors([]);
     setError("");
     setSuccess("");
   }
 
-  async function parsePreview() {
-    setPending(true);
+  async function importProblems(action: "parse" | "confirm") {
+    if (pending) return;
+    const confirming = action === "confirm";
+    if (confirming && (parseErrors.length || !preview.length)) return;
     setError("");
-    setSuccess("");
-    setPreview([]);
-    setParseErrors([]);
-    const response = await fetch(`/api/admin/exams/${examId}/import/parse`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ markdown, defaultDifficulty, defaultCategory }),
-    });
-    const data = await response.json();
-    setPending(false);
-
-    if (!response.ok) {
-      setError(data.error ?? "解析失败");
-      return;
+    if (!confirming) { setPreview([]); setParseErrors([]); setSuccess(""); }
+    setOperation(action);
+    try {
+      const response = await fetch("/api/admin/exams/" + examId + "/import/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(confirming
+          ? { problems: preview, defaultDifficulty, defaultCategory }
+          : { markdown, defaultDifficulty, defaultCategory }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(typeof data?.error === "string" ? data.error : confirming ? "导入失败" : "解析失败");
+        return;
+      }
+      if (!confirming) {
+        if (!Array.isArray(data.problems) || !Array.isArray(data.errors)) throw new Error();
+        if (data.problems.some((item: ParsedProblem) => !item?.title || !Array.isArray(item.samples))) throw new Error();
+        setPreview(data.problems);
+        setParseErrors(data.errors);
+        return;
+      }
+      if (data.count !== preview.length) throw new Error();
+      setPreview([]);
+      setSuccess("成功导入 " + data.count + " 道题，并加入当前考试");
+      router.push("/admin/exams/" + examId + "/edit");
+    } catch {
+      if (confirming) setPreview([]);
+      setError(confirming
+        ? "暂时无法确认导入结果，请先核对考试题单，避免重复导入。"
+        : "解析失败，请检查连接后重试。文档已保留。");
+    } finally {
+      setOperation(null);
     }
-    setPreview(Array.isArray(data.problems) ? data.problems : []);
-    setParseErrors(Array.isArray(data.errors) ? data.errors : []);
-  }
-
-  async function confirmImport() {
-    setPending(true);
-    setError("");
-    setSuccess("");
-    const response = await fetch(`/api/admin/exams/${examId}/import/confirm`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ problems: preview, defaultDifficulty, defaultCategory }),
-    });
-    const data = await response.json();
-    setPending(false);
-
-    if (!response.ok) {
-      setError(data.error ?? "导入失败");
-      return;
-    }
-
-    setSuccess(`成功导入 ${data.count} 道题，并加入当前考试`);
-    router.push(`/admin/exams/${examId}/edit`);
   }
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_520px]">
-      <section className="surface p-5">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-5 2xl:grid-cols-2">
+      <fieldset className="surface min-w-0 p-5" disabled={pending}>
         <div className="flex flex-col gap-3 border-b border-ink-950/10 pb-5 md:flex-row md:items-center md:justify-between">
           <div>
             <PageHeading kind="import" className="">Markdown 导入题目到考试</PageHeading>
@@ -171,7 +181,8 @@ export function ExamImportClient({
           </label>
         </div>
         <textarea
-          className="field mt-5 min-h-[620px] resize-y font-mono text-sm leading-6"
+          aria-label="Markdown 题目内容"
+          className="field mt-5 min-h-[clamp(260px,48dvh,580px)] resize-y font-mono text-sm leading-6"
           onChange={(event) => {
             setMarkdown(event.target.value);
             setPreview([]);
@@ -184,7 +195,7 @@ export function ExamImportClient({
             默认难度
             <input
               className="field"
-              onChange={(event) => setDefaultDifficulty(event.target.value)}
+              onChange={(event) => { setDefaultDifficulty(event.target.value); setPreview([]); setParseErrors([]); setSuccess(""); }}
               value={defaultDifficulty}
             />
           </label>
@@ -192,23 +203,23 @@ export function ExamImportClient({
             默认分类
             <input
               className="field"
-              onChange={(event) => setDefaultCategory(event.target.value)}
+              onChange={(event) => { setDefaultCategory(event.target.value); setPreview([]); setParseErrors([]); setSuccess(""); }}
               value={defaultCategory}
             />
           </label>
         </div>
         {error ? (
-          <p className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
+          <p role="alert" className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
             {error}
           </p>
         ) : null}
         {success ? (
-          <p className="mt-4 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
+          <p role="status" className="mt-4 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
             {success}
           </p>
         ) : null}
         {parseErrors.length > 0 ? (
-          <div className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
+          <div role="alert" className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
             <p>Markdown 格式有误，不能确认导入：</p>
             <ul className="mt-2 list-inside list-disc">
               {parseErrors.map((item) => (
@@ -217,29 +228,36 @@ export function ExamImportClient({
             </ul>
           </div>
         ) : null}
+        <p role="status" className="mt-4 text-sm leading-6 text-ink-700 [overflow-wrap:anywhere]">
+          {operation === "read" ? "正在读取文档…" : preview.length > 0 && !parseErrors.length
+            ? "《" + examTitle + "》 · " + (examType === "objective" ? "选择判断" : "编程") + " · " + preview.length + " 道题，确认后同时加入日常题库。"
+            : "解析预览仅检查文档，确认导入后才会写入题库。"}
+        </p>
         <div className="mt-5 flex flex-wrap gap-3">
           <button
             className="btn btn-secondary"
             disabled={pending}
-            onClick={parsePreview}
+            aria-busy={operation === "parse"}
+            onClick={() => void importProblems("parse")}
             type="button"
           >
             <Search size={16} />
-            解析预览
+            {operation === "parse" ? "解析中…" : "解析预览"}
           </button>
           <button
             className="btn btn-primary"
             disabled={pending || preview.length === 0 || parseErrors.length > 0}
-            onClick={confirmImport}
+            aria-busy={operation === "confirm"}
+            onClick={() => void importProblems("confirm")}
             type="button"
           >
             <Check size={16} />
-            确认导入到考试
+            {operation === "confirm" ? "导入中…" : "确认导入到考试"}
           </button>
         </div>
-      </section>
+      </fieldset>
 
-      <aside className="surface p-5">
+      <aside className="surface min-w-0 p-5 [overflow-wrap:anywhere]">
         <h2 className="text-xl font-black">解析预览</h2>
         {preview.length > 0 ? (
           <div className="mt-5 grid gap-5">
@@ -253,7 +271,10 @@ export function ExamImportClient({
                 open={problemIndex === 0}
               >
                 <summary className="cursor-pointer text-lg font-black">
-                  题目 {problemIndex + 1}：{problem.title}
+                  题目 {problemIndex + 1} · {problem.title}
+                  <span className="ml-2 text-sm font-semibold text-steel">{problem.problemType === "objective"
+                    ? "选择判断 · " + (problem.objectiveItems?.length ?? 0) + " 小题"
+                    : "编程 · " + problem.samples.length + " 组样例"}</span>
                 </summary>
                 <div className="mt-4 grid gap-4">
                   <div className="grid gap-3 sm:grid-cols-4">

@@ -56,14 +56,25 @@ export function ExamEditClient({
   exam: ExamValue;
 }) {
   const router = useRouter();
-  const [problems, setProblems] = useState(exam.problems);
+  // Exam metadata and individual paper rows are persisted by separate endpoints.
+  const [savedProblems, setSavedProblems] = useState(exam.problems);
+  const [rowEdits, setRowEdits] = useState<Record<number, Pick<ExamProblemItem, "order" | "score">>>({});
+  const problems = useMemo(
+    () => savedProblems.map(item => rowEdits[item.id] ? { ...item, ...rowEdits[item.id] } : item),
+    [savedProblems, rowEdits],
+  );
+  const unsavedIds = problems.filter(item => rowEdits[item.id]).map(item => item.id);
   const [keyword, setKeyword] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
   const [categoryOptions, setCategoryOptions] = useState(categories);
   const [results, setResults] = useState<SearchProblem[]>([]);
   const [selectedProblemIds, setSelectedProblemIds] = useState<number[]>([]);
   const [message, setMessage] = useState("");
-  const [pending, setPending] = useState(false);
+  const [operation, setOperation] = useState("");
+  const pending = Boolean(operation);
+  const draft = exam.status === "draft";
+  const total = problems.every(item => Number.isInteger(item.score) && item.score > 0)
+    ? problems.reduce((sum, item) => sum + item.score, 0) : "—";
   const [savingExam, setSavingExam] = useState(false);
   const [formExamType, setFormExamType] = useState(exam.examType);
   const [searching, setSearching] = useState(false);
@@ -88,20 +99,21 @@ export function ExamEditClient({
     selectableResults.every((problem) => selectedProblemIds.includes(problem.id));
 
   async function runPendingAction(
+    token: string,
     action: () => Promise<void>,
     networkError: string,
   ) {
-    if (pending || savingExam) return;
+    if (!draft || pending || savingExam) return;
     searchRequest.current?.abort();
     setSearching(false);
-    setPending(true);
+    setOperation(token);
     setMessage("");
     try {
       await action();
     } catch {
       setMessage(networkError);
     } finally {
-      setPending(false);
+      setOperation("");
     }
   }
 
@@ -171,7 +183,7 @@ export function ExamEditClient({
       return;
     }
 
-    await runPendingAction(async () => {
+    await runPendingAction("add:" + problemId, async () => {
       const response = await fetch(`/api/admin/exams/${exam.id}/problems`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -188,7 +200,8 @@ export function ExamEditClient({
         return;
       }
 
-      setProblems((current) =>
+      if (data.examProblem?.problemId !== problemId) throw new Error();
+      setSavedProblems((current) =>
         [...current, data.examProblem].sort(
           (a, b) => a.order - b.order || a.id - b.id,
         ),
@@ -212,7 +225,7 @@ export function ExamEditClient({
       return;
     }
 
-    await runPendingAction(async () => {
+    await runPendingAction("bulk", async () => {
       const response = await fetch(`/api/admin/exams/${exam.id}/problems`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -229,8 +242,10 @@ export function ExamEditClient({
         return;
       }
 
-      const addedProblems = data.examProblems ?? [];
-      setProblems((current) =>
+      const addedProblems = data.examProblems;
+      if (!Array.isArray(addedProblems) || addedProblems.length !== visibleSelectedIds.length ||
+          addedProblems.some(item => !item?.problem?.id)) throw new Error();
+      setSavedProblems((current) =>
         [...current, ...addedProblems].sort(
           (a, b) => a.order - b.order || a.id - b.id,
         ),
@@ -264,6 +279,26 @@ export function ExamEditClient({
     setSelectedProblemIds(selectableResults.map((problem) => problem.id));
   }
 
+  function clearRowEdit(id: number) {
+    setRowEdits(current => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function changeRow(item: ExamProblemItem, key: "order" | "score", value: number) {
+    const saved = savedProblems.find(row => row.id === item.id);
+    if (!saved || pending || savingExam || !draft) return;
+    const edit = { order: item.order, score: item.score, [key]: value };
+    setMessage("");
+    if (saved.order === edit.order && saved.score === edit.score) {
+      clearRowEdit(item.id);
+    } else {
+      setRowEdits(current => ({ ...current, [item.id]: edit }));
+    }
+  }
+
   async function removeProblem(item: ExamProblemItem) {
     if (
       !window.confirm(
@@ -273,7 +308,7 @@ export function ExamEditClient({
       return;
     }
 
-    await runPendingAction(async () => {
+    await runPendingAction("remove:" + item.id, async () => {
       const response = await fetch(
         `/api/admin/exams/${exam.id}/problems/${item.id}`,
         { method: "DELETE" },
@@ -285,7 +320,9 @@ export function ExamEditClient({
         return;
       }
 
-      setProblems((current) =>
+      if (data.ok !== true) throw new Error();
+      clearRowEdit(item.id);
+      setSavedProblems((current) =>
         current.filter((problem) => problem.id !== item.id),
       );
       setMessage("题目已移除");
@@ -303,7 +340,7 @@ export function ExamEditClient({
       return;
     }
 
-    await runPendingAction(async () => {
+    await runPendingAction("save:" + item.id, async () => {
       const response = await fetch(
         `/api/admin/exams/${exam.id}/problems/${item.id}`,
         {
@@ -319,20 +356,26 @@ export function ExamEditClient({
         return;
       }
 
-      setProblems((current) =>
+      if (data.examProblem?.id !== item.id || !data.examProblem?.problem ||
+          data.examProblem.order !== item.order || !Number.isInteger(data.examProblem.score) ||
+          data.examProblem.score <= 0 || (exam.examType === "programming" && data.examProblem.score !== item.score)) {
+        throw new Error();
+      }
+      clearRowEdit(item.id);
+      setSavedProblems((current) =>
         current
           .map((problem) =>
             problem.id === item.id ? data.examProblem : problem,
           )
           .sort((a, b) => a.order - b.order || a.id - b.id),
       );
-      setMessage("题目设置已保存");
+      setMessage("《" + item.problem.title + "》的题目设置已保存");
       router.refresh();
     }, "网络异常，保存题目设置失败，请检查连接后重试");
   }
 
   return (
-    <div className="grid gap-6">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
       <ExamFormClient
         basePath={basePath}
         onExamTypeChange={(type) => {
@@ -341,7 +384,8 @@ export function ExamEditClient({
           setFormExamType(type);
         }}
         editingQuestions={pending}
-        paper={problems}
+        unsavedIds={unsavedIds}
+        paper={savedProblems}
         onSavingChange={setSavingExam}
         initialRoster={exam.roster}
         initialValue={{
@@ -371,18 +415,18 @@ export function ExamEditClient({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-black">
-              考试题目{exam.examType === "objective" ? ` · ${problems.length} 组` : ""}
+              考试题目 · {problems.length} {exam.examType === "objective" ? "组" : "道"} · {total} 分
             </h2>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <ProblemTypeBadge type={exam.examType} />
               <p className="text-sm font-semibold text-ink-600">
-                只能添加与当前考试相同类型的题目。
+                {draft ? "从同类型题库选择，修改排序或分值后请逐题保存。" : "当前题单已锁定，仅可查看。"}
               </p>
             </div>
           </div>
           {allowMarkdownImport && !pending && !savingExam && exam.status === "draft" ? (
             <Link
-              className="btn btn-primary"
+              className="btn btn-secondary"
               href={`/admin/exams/${exam.id}/import`}
             >
               通过 Markdown 导入题目到考试
@@ -391,12 +435,13 @@ export function ExamEditClient({
         </div>
 
         {message ? (
-          <p className="mt-4 border border-ink-950/10 bg-white/70 px-3 py-2 text-sm font-semibold text-ink-700">
+          <p role={/失败|异常|必须|不能|请输入/.test(message) ? "alert" : "status"} className="mt-4 border border-ink-950/10 bg-white/70 px-3 py-2 text-sm font-semibold text-ink-700">
             {message}
           </p>
         ) : null}
 
-        <div className="mt-5 flex flex-wrap gap-2">
+        <h3 className="mt-5 font-bold">{draft ? "从题库选题" : "查阅同类题库"}</h3>
+        <div className="mt-3 flex flex-wrap gap-2">
           <CategoryButton
             active={selectedCategory === ""}
             onClick={() => selectCategory("")}
@@ -416,7 +461,7 @@ export function ExamEditClient({
 
         <div
           className={`mt-5 grid gap-3 ${
-            exam.examType === "objective"
+            !draft ? "md:grid-cols-[minmax(0,1fr)_110px]" : exam.examType === "objective"
               ? "md:grid-cols-[minmax(0,1fr)_120px_110px]"
               : "md:grid-cols-[minmax(0,1fr)_120px_120px_110px]"
           }`}
@@ -433,7 +478,7 @@ export function ExamEditClient({
               value={keyword}
             />
           </label>
-          <label className="grid gap-2 text-sm font-bold text-ink-800">
+          {draft && <label className="grid gap-2 text-sm font-bold text-ink-800">
             排序
             <input
               className="field"
@@ -441,8 +486,8 @@ export function ExamEditClient({
               type="number"
               value={orderValue}
             />
-          </label>
-          {exam.examType === "programming" ? (
+          </label>}
+          {draft && exam.examType === "programming" ? (
             <label className="grid gap-2 text-sm font-bold text-ink-800">
               分值
               <input
@@ -455,6 +500,7 @@ export function ExamEditClient({
           ) : null}
           <button
             className="btn btn-secondary self-end justify-center"
+            aria-busy={searching}
             disabled={pending || searching}
             onClick={() => search()}
             type="button"
@@ -465,7 +511,7 @@ export function ExamEditClient({
 
         {results.length > 0 ? (
           <div className="mt-4 grid gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-3 border border-ink-950/10 bg-white/55 p-3">
+            {draft && <div className="flex flex-wrap items-center justify-between gap-3 border border-ink-950/10 bg-white/55 p-3">
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   className="btn btn-secondary px-3 py-2 text-sm"
@@ -482,25 +528,26 @@ export function ExamEditClient({
               <button
                 className="btn btn-primary px-3 py-2 text-sm"
                 disabled={pending || !visibleSelectedIds.length}
+                aria-busy={operation === "bulk"}
                 onClick={addSelectedProblems}
                 type="button"
               >
-                添加选中题目
+                {operation === "bulk" ? "正在添加…" : "添加选中题目"}
               </button>
-            </div>
+            </div>}
             {results.map((problem) => (
               <div
                 className="flex flex-wrap items-center justify-between gap-3 border border-ink-950/10 bg-white/65 p-3"
                 key={problem.id}
               >
                 <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
-                  <input
+                  {draft && <input
                     checked={selectedProblemIds.includes(problem.id)}
                     className="mt-1 h-4 w-4"
                     disabled={existingProblemIds.has(problem.id)}
                     onChange={() => toggleProblem(problem.id)}
                     type="checkbox"
-                  />
+                  />}
                   <span className="min-w-0">
                     <span className="block font-black">{problem.title}</span>
                     <span className="text-sm font-semibold text-ink-600">
@@ -512,102 +559,102 @@ export function ExamEditClient({
                     </span>
                   </span>
                 </label>
-                <button
+                {draft && <button
                   className="btn btn-primary px-3 py-2 text-sm"
+                  aria-busy={operation === "add:" + problem.id}
                   disabled={pending || existingProblemIds.has(problem.id)}
                   onClick={() => addProblem(problem.id)}
                   type="button"
                 >
-                  添加到考试
-                </button>
+                  {operation === "add:" + problem.id ? "添加中…" : "添加到考试"}
+                </button>}
               </div>
             ))}
           </div>
         ) : null}
 
-        <div className="mt-6 overflow-x-auto">
-          <table className="w-full min-w-[820px] border-collapse">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-ink-950/10 pt-4">
+          <h3 className="font-bold">{draft ? "本场题单" : "本场题单 · 只读"}</h3>
+          <p aria-live="polite" className="text-sm font-semibold text-steel">
+            合计 {total} 分{exam.examType === "objective" ? " · 按小题分值汇总" : ""}
+          </p>
+        </div>
+        <div className="mt-2 overflow-x-auto">
+          <table className={draft ? "w-full min-w-[720px] border-collapse" : "w-full min-w-[460px] border-collapse"}>
             <thead>
               <tr className="border-b border-ink-950/10 bg-white/55 text-left">
                 <th className="table-head px-4 py-3">排序</th>
                 <th className="table-head px-4 py-3">题目</th>
                 <th className="table-head px-4 py-3">分类</th>
                 <th className="table-head px-4 py-3">分值</th>
-                <th className="table-head px-4 py-3 text-right">操作</th>
+                {draft && <th className="table-head px-4 py-3 text-right">操作</th>}
               </tr>
             </thead>
             <tbody>
               {problems.map((item) => (
-                <tr className="border-b border-ink-950/10" key={item.id}>
+                <tr className={"border-b border-ink-950/10" + (rowEdits[item.id] ? " bg-amber-50" : "")} key={item.id}>
                   <td className="px-4 py-3">
-                    <input
+                    {!draft ? item.order : <input
+                      aria-label={item.problem.title + " 排序"}
                       className="field w-24"
-                      onChange={(event) =>
-                        setProblems((current) =>
-                          current.map((problem) =>
-                            problem.id === item.id
-                              ? { ...problem, order: Number(event.target.value) }
-                              : problem,
-                          ),
-                        )
-                      }
+                      onChange={event => changeRow(item, "order", event.currentTarget.valueAsNumber)}
                       type="number"
-                      value={item.order}
-                    />
+                      min={0}
+                      value={Number.isFinite(item.order) ? item.order : ""}
+                    />}
                   </td>
-                  <td className="px-4 py-3 font-black">{item.problem.title}</td>
+                  <td className="px-4 py-3 font-black">
+                    {item.problem.title}
+                    {rowEdits[item.id] && <span className="ml-2 inline-block text-xs font-semibold text-amber-800">未保存</span>}
+                  </td>
                   <td className="px-4 py-3 text-sm font-semibold text-ink-700">
                     {item.problem.category || "未分类"}
                   </td>
                   <td className="px-4 py-3">
-                    <input
+                    {!draft || exam.examType === "objective" ? item.score : <input
+                      aria-label={item.problem.title + " 分值"}
                       className="field w-24"
-                      disabled={exam.examType === "objective"}
-                      onChange={(event) =>
-                        setProblems((current) =>
-                          current.map((problem) =>
-                            problem.id === item.id
-                              ? { ...problem, score: Number(event.target.value) }
-                              : problem,
-                          ),
-                        )
-                      }
+                      onChange={event => changeRow(item, "score", event.currentTarget.valueAsNumber)}
                       type="number"
-                      value={item.score}
-                    />
+                      min={1}
+                      value={Number.isFinite(item.score) ? item.score : ""}
+                    />}
                     {exam.examType === "objective" ? (
                       <p className="mt-1 text-xs font-semibold text-ink-600">
                         小题分值合计
                       </p>
                     ) : null}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  {draft && <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-2">
                       <button
                         className="btn btn-secondary px-3 py-2 text-sm"
                         disabled={pending}
+                        id={"save-exam-row-" + item.id}
+                        aria-busy={operation === "save:" + item.id}
                         onClick={() => updateProblem(item)}
                         type="button"
                       >
-                        保存
+                        {operation === "save:" + item.id ? "保存中…" : "保存"}
                       </button>
                       <button
                         className="btn btn-danger px-3 py-2 text-sm"
                         disabled={pending}
+                        aria-busy={operation === "remove:" + item.id}
                         onClick={() => removeProblem(item)}
                         type="button"
                       >
-                        移除
+                        {operation === "remove:" + item.id ? "移除中…" : "移除"}
                       </button>
                     </div>
-                  </td>
+                  </td>}
                 </tr>
               ))}
               {problems.length === 0 ? (
                 <tr>
                   <td
                     className="px-5 py-10 text-center text-sm font-semibold text-ink-600"
-                    colSpan={5}
+                    colSpan={draft ? 5 : 4}
                   >
                     当前考试还没有题目。
                   </td>

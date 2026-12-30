@@ -165,7 +165,7 @@ export async function StaffExamRecordsPage({
             返回考试管理
           </Link>
         </div>
-        {exam.archiveAudits.length > 0 ? <details className="mt-4 text-sm font-semibold text-ink-600">
+        {exam.archiveAudits.length > 0 ? <details className="mt-4 rounded-lg border border-ink-950/10 bg-white/70 p-3 text-sm font-semibold text-ink-600 [overflow-wrap:anywhere]">
           <summary className="cursor-pointer">最近归档操作</summary>
           <ul className="mt-2 space-y-1">{exam.archiveAudits.map((audit, index) => <li key={index}>
             {formatDate(audit.createdAt)} · {audit.operatorUsername}（{audit.operatorRole === "admin" ? "管理员" : "老师"}）· {audit.action === "archive" ? "归档" : "取消归档"}
@@ -224,7 +224,7 @@ export async function StaffExamRecordsPage({
                     className="border-b border-ink-950/10 align-top"
                     key={record.id}
                   >
-                    <td className="px-5 py-4 font-black">
+                    <td className="max-w-48 break-all px-5 py-4 font-bold">
                       {record.user.username}
                     </td>
                     <td className="px-5 py-4 text-sm font-semibold text-ink-700">
@@ -241,7 +241,7 @@ export async function StaffExamRecordsPage({
                     <td className="px-5 py-4">
                       <StatusBadge status={record.status} />
                     </td>
-                    <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                    <td className="data-number px-5 py-4 text-lg font-bold text-ink-900">
                       {record.status === "in_progress"
                         ? "-"
                         : (scoreByRecordId.get(record.id) ??
@@ -260,7 +260,7 @@ export async function StaffExamRecordsPage({
                             {formatDate(latestResume.createdAt)}
                           </span>
                           <span
-                            className="line-clamp-2 text-xs font-semibold text-ink-600"
+                            className="whitespace-pre-wrap text-xs font-semibold text-ink-600 [overflow-wrap:anywhere]"
                             title={latestResume.reason}
                           >
                             原因：{latestResume.reason}
@@ -273,7 +273,7 @@ export async function StaffExamRecordsPage({
                     <td className="px-5 py-4 text-right">
                       <div className="flex flex-wrap justify-end gap-2">
                         <Link
-                          className="btn btn-secondary px-3 py-2 text-sm"
+                          className="btn btn-primary px-3 py-2 text-sm"
                           href={`${basePath}/exam-submissions?examId=${exam.id}&username=${encodeURIComponent(record.user.username)}`}
                         >
                           查看提交

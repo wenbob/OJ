@@ -70,6 +70,10 @@ const filterKeys = [
 ];
 const allReasons = Object.fromEntries(reasonOptions.map((r) => [r, r]));
 
+function optionLabel(prefix: string, options: Record<string, string>, value: string) {
+  return Object.hasOwn(options, value) ? `${prefix} · ${options[value]}` : "";
+}
+
 function RepeatMinimum({ value, change }: { value: number; change: (min: string) => void }) {
   const [draft, setDraft] = useState<string>();
   return (
@@ -112,7 +116,13 @@ export function LearningWorkspace({ studentId, username, staffId, basePath, chil
   const also = (filters.alsoIssue || "").split(",").filter(Boolean);
   const repeat = filters.issue === "repeat" || also.includes("repeat");
   if (filters.min) filters.min = String(repeatThreshold(filters.min));
-  const advanced: [string, string][] = [
+  const appliedFilters: [string, string][] = [
+    ["q", filters.q && "检索 · " + filters.q],
+    ["kind", optionLabel("题型", kindLabels, filters.kind)],
+    ["stage", optionLabel("阶段", levels, filters.stage)],
+    ["level", optionLabel("级别", levels, filters.level)],
+    ["issue", filters.issue === "repeat" ? "反复错 ≥ " + repeatThreshold(filters.min) + " 次" : optionLabel("错误经历", errorFilters, filters.issue)],
+    ["state", optionLabel("当前状态", stateFilters, filters.state)],
     ["source", Object.hasOwn(sourceLabels, filters.source) ? sourceLabels[filters.source as keyof typeof sourceLabels] : ""],
     ["from", filters.from && filters.from + " 起"],
     ["to", filters.to && filters.to + " 止"],
@@ -187,7 +197,7 @@ export function LearningWorkspace({ studentId, username, staffId, basePath, chil
               <h2 className="text-xl font-black">
                 {view === "archive" ? "检索历史作答" : "从记录找线索"}
               </h2>
-              <button className="text-sm font-bold text-steel" onClick={() => set({}, view, true)}>
+              <button className="min-h-9 text-sm font-bold text-steel hover:underline [@media(pointer:coarse)]:min-h-11" onClick={() => set({}, view, true)}>
                 清空筛选
               </button>
             </div>
@@ -250,7 +260,7 @@ export function LearningWorkspace({ studentId, username, staffId, basePath, chil
               key={resetKey}
               open={repeat || (!staff && !!(filters.from || filters.to || filters.multiple || filters.first || filters.sort))}
             >
-              <summary className="cursor-pointer text-sm font-bold text-steel">
+              <summary className="cursor-pointer rounded-md py-2 text-sm font-semibold text-ink-600 hover:text-steel [@media(pointer:coarse)]:min-h-11">
                 {staff && <span>作答来源、</span>}<span>日期、错因与重复次数</span>
               </summary>
               <div className="mt-3 grid min-w-0 gap-3 text-xs font-bold sm:grid-cols-2 lg:grid-cols-4">
@@ -301,18 +311,18 @@ export function LearningWorkspace({ studentId, username, staffId, basePath, chil
                 <RepeatMinimum key={resetKey} value={repeatThreshold(filters.min)} change={(min) => set({ min })} />
               </div>
             </details>
-            <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden [&>button]:max-w-full [&>button]:rounded-md [&>button]:bg-clay/10 [&>button]:px-2 [&>button]:py-1.5 [&>button]:[overflow-wrap:anywhere]">
-              {staff && advanced.map(([key, label]) => label && (
+            <div role="group" aria-label="已应用的档案筛选条件" className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden [&>button]:min-h-9 [&>button]:max-w-full [&>button]:rounded-md [&>button]:bg-clay/10 [&>button]:px-2.5 [&>button]:py-1.5 [&>button]:[overflow-wrap:anywhere] [&>button:hover]:bg-clay/20 [@media(pointer:coarse)]:[&>button]:min-h-11">
+              {appliedFilters.map(([key, label]) => label && (
                 <button
                   type="button"
                   key={"active-" + key}
+                  title={`移除筛选，${label}`}
                   className="text-sm font-bold text-clay"
                   onClick={() => set({ [key]: "" })}
                 >
                   {label} ×
                 </button>
               ))}
-              {staff && repeat && <UiBadge tone="warning">反复错 ≥ {repeatThreshold(filters.min)} 次</UiBadge>}
               {also.map((key) => (
                 <button
                   key={key}

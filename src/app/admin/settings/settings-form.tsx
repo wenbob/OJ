@@ -5,7 +5,9 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { ImagePlus, RotateCcw, Save } from "lucide-react";
 import type { ChangeEvent, FormEvent } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { validateRewardRange } from "@/lib/rewardShared";
+import "../_components/management.css";
 import { notifyBrowserIdentityUpdated } from "@/components/BrowserIdentity";
 import { SiteComplianceFooter } from "@/components/SiteComplianceFooter";
 import type {
@@ -36,6 +38,16 @@ import {
   aiPromptDefinitions,
 } from "./settings-form-sections";
 
+const sections = [
+  ["reward","抽奖"],
+  ["general","基础"],
+  ["identity","浏览器"],
+  ["records","备案"],
+  ["limits","评测"],
+  ["ai","AI 助手"],
+  ["registration","注册"]
+] as const;
+
 export function SettingsForm({
   initialAiProviderStatuses,
   initialRevision,
@@ -54,9 +66,34 @@ export function SettingsForm({
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [revision, setRevision] = useState(initialRevision);
+  const [saved, setSaved] = useState(initialSettings);
+  const [conflict, setConflict] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const dirty = (Object.keys(saved) as (keyof SystemSettings)[]).some(key => settings[key] !== saved[key]);
+
+  function clearInvalidField() {
+    const target = form.current?.querySelector('[aria-errormessage="settings-error"]');
+    target?.removeAttribute("aria-invalid");
+    target?.removeAttribute("aria-errormessage");
+  }
+
+  function rejectInput(key: keyof SystemSettings, reason: string) {
+    setError(reason);
+    const input = form.current?.elements.namedItem(key);
+    if (!(input instanceof HTMLElement)) return;
+    const details = input.closest("details");
+    if (details) details.open = true;
+    input.setAttribute("aria-invalid", "true");
+    input.setAttribute("aria-errormessage", "settings-error");
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: "center", inline: "nearest" });
+  }
 
   function update(key: keyof SystemSettings, value: string) {
     setSettings((current) => ({ ...current, [key]: value }));
+    setMessage("");
+    if (!conflict) setError("");
+    clearInvalidField();
   }
 
   function uploadBrowserIcon(event: ChangeEvent<HTMLInputElement>) {
@@ -129,85 +166,91 @@ export function SettingsForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending || conflict) return;
+    clearInvalidField();
     setMessage("");
     setError("");
 
+    const rewardError = validateRewardRange(settings.rewardMinPoints, settings.rewardMaxPoints);
+    if (rewardError) {
+      const minimumInvalid = validateRewardRange(settings.rewardMinPoints, settings.rewardMinPoints);
+      rejectInput(minimumInvalid ? "rewardMinPoints" : "rewardMaxPoints", rewardError);
+      return;
+    }
+
     if (!settings.siteName.trim()) {
-      setError("平台名称不能为空");
+      rejectInput("siteName", "平台名称不能为空");
       return;
     }
     const icpRecordError = validateIcpRecordNumber(settings.icpRecordNumber);
     if (icpRecordError) {
-      setError(icpRecordError);
+      rejectInput("icpRecordNumber", icpRecordError);
       return;
     }
     const publicSecurityRecordError = validatePublicSecurityRecordNumber(
       settings.publicSecurityRecordNumber,
     );
     if (publicSecurityRecordError) {
-      setError(publicSecurityRecordError);
+      rejectInput("publicSecurityRecordNumber", publicSecurityRecordError);
       return;
     }
     if (
       Boolean(settings.publicSecurityRecordNumber.trim()) !==
       Boolean(settings.publicSecurityRecordIcon)
     ) {
-      setError("公安备案号与公安备案图标必须同时填写或同时留空");
+      rejectInput("publicSecurityRecordNumber", "公安备案号与公安备案图标必须同时填写或同时留空");
       return;
     }
-    if (Number(settings.defaultTimeLimitMs) <= 0) {
-      setError("默认评测时间限制必须大于 0");
+    if (!Number.isInteger(Number(settings.defaultTimeLimitMs)) || Number(settings.defaultTimeLimitMs) <= 0) {
+      rejectInput("defaultTimeLimitMs", "默认评测时间限制必须是正整数");
       return;
     }
-    if (Number(settings.defaultMemoryLimitMb) <= 0) {
-      setError("默认评测内存限制必须大于 0");
+    if (!Number.isInteger(Number(settings.defaultMemoryLimitMb)) || Number(settings.defaultMemoryLimitMb) <= 0) {
+      rejectInput("defaultMemoryLimitMb", "默认评测内存限制必须是正整数");
       return;
     }
     for (const profile of ["programming", "objective"] as const) {
       const keys = aiProfileSettingKeys[profile];
       const label = profile === "programming" ? "编程题" : "选择判断题";
-      if (!settings[keys.model].trim()) {
-        setError(`${label} AI 模型 ID 不能为空`);
-        return;
-      }
       if (
         settings[keys.provider] === "custom" &&
         !settings[keys.baseUrl].trim()
       ) {
-        setError(`${label}自定义 AI 服务必须填写 Base URL`);
+        rejectInput(keys.baseUrl, `${label}自定义 AI 服务必须填写 Base URL`);
         return;
+      }
+      if (!settings[keys.model].trim()) {
+        rejectInput(keys.model, label + " AI 模型 ID 不能为空");
+        return;
+      }
+      for (const definition of aiPromptDefinitions[profile]) {
+        const value = settings[definition.key];
+        if (!value.trim()) {
+          rejectInput(definition.key, `${definition.label}提示词不能为空`);
+          return;
+        }
+        if (value.length > AI_CUSTOM_PROMPT_MAX_CHARS) {
+          rejectInput(definition.key,
+            `${definition.label}提示词不能超过 ${AI_CUSTOM_PROMPT_MAX_CHARS} 个字`,
+          );
+          return;
+        }
+        if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) {
+          rejectInput(definition.key, `${definition.label}提示词不能包含非法控制字符`);
+          return;
+        }
       }
     }
-    for (const definition of [
-      ...aiPromptDefinitions.programming,
-      ...aiPromptDefinitions.objective,
-    ]) {
-      const value = settings[definition.key];
-      if (!value.trim()) {
-        setError(`${definition.label}提示词不能为空`);
-        return;
-      }
-      if (value.length > AI_CUSTOM_PROMPT_MAX_CHARS) {
-        setError(
-          `${definition.label}提示词不能超过 ${AI_CUSTOM_PROMPT_MAX_CHARS} 个字`,
-        );
-        return;
-      }
-      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) {
-        setError(`${definition.label}提示词不能包含非法控制字符`);
-        return;
-      }
-    }
-    for (const [label, value] of [
-      ["学生编程助手", settings.aiProgrammingStudentCooldownSeconds],
-      ["老师学情摘要", settings.aiProgrammingTeacherCooldownSeconds],
-      ["管理员学情摘要", settings.aiProgrammingAdminCooldownSeconds],
-      ["学生选择判断解析", settings.aiObjectiveStudentCooldownSeconds],
-      ["老师选择判断解析", settings.aiObjectiveTeacherCooldownSeconds],
-      ["管理员选择判断解析", settings.aiObjectiveAdminCooldownSeconds],
+    for (const [label, key] of [
+      ["学生编程助手", "aiProgrammingStudentCooldownSeconds"],
+      ["学生选择判断解析", "aiObjectiveStudentCooldownSeconds"],
+      ["老师学情摘要", "aiProgrammingTeacherCooldownSeconds"],
+      ["老师选择判断解析", "aiObjectiveTeacherCooldownSeconds"],
+      ["管理员学情摘要", "aiProgrammingAdminCooldownSeconds"],
+      ["管理员选择判断解析", "aiObjectiveAdminCooldownSeconds"],
     ] as const) {
-      if (!isValidAiCooldownSeconds(value)) {
-        setError(
+      if (!isValidAiCooldownSeconds(settings[key])) {
+        rejectInput(key,
           `${label}触发间隔必须是 ${AI_COOLDOWN_MIN_SECONDS}–${AI_COOLDOWN_MAX_SECONDS} 秒的整数`,
         );
         return;
@@ -222,15 +265,19 @@ export function SettingsForm({
         body: JSON.stringify({ revision, settings }),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 409) setConflict(true);
 
       if (!response.ok) {
-        setError(data.error ?? "保存设置失败");
+        setError(typeof data?.error === "string" ? data.error : "保存设置失败，已保留输入。");
         return;
       }
 
-      const savedSettings = (data.settings ?? settings) as SystemSettings;
+      if (!data?.revision || typeof data.revision !== "string" ||
+          Object.keys(settings).some(key => typeof data.settings?.[key] !== "string")) throw new Error();
+      const savedSettings = data.settings as SystemSettings;
+      setSaved(savedSettings);
       setSettings(savedSettings);
-      if (typeof data.revision === "string") setRevision(data.revision);
+      setRevision(data.revision);
       if (data.aiProviderStatuses) {
         setAiProviderStatuses(
           data.aiProviderStatuses as AiProviderAdminStatuses,
@@ -245,15 +292,21 @@ export function SettingsForm({
       router.refresh();
       setMessage("系统设置已保存并生效");
     } catch {
-      setError("保存设置失败，请检查本地服务");
+      setError("暂时无法确认保存结果，已保留输入。请先核对服务器上的设置。");
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <form className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6" onSubmit={submit}>
-      <section className="surface p-5">
+    <form ref={form} className="manage-settings grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4" onSubmit={submit} noValidate>
+      <nav aria-label="设置分组" className="flex flex-wrap items-center gap-2">
+        {sections.map(([id, label]) => (
+          <a key={id} className="btn btn-secondary" href={"#settings-" + id}>{label}</a>
+        ))}
+      </nav>
+      <fieldset className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5" disabled={pending}>
+      <section id="settings-reward" className="surface scroll-mt-6 p-5">
         <h2 className="text-xl font-black">首次通过抽奖</h2>
         <p className="mt-2 text-sm text-steel">日常与专项首次通过可抽奖；修改仅影响新机会，已获得的奖励与挑战继续有效。</p>
         <label className="my-4 flex items-center gap-2 font-bold">
@@ -261,17 +314,17 @@ export function SettingsForm({
           开启抽奖奖励
         </label>
         <div className="grid gap-4 md:grid-cols-2">
-          <TextInput label="最低奖励积分" value={settings.rewardMinPoints} onChange={(value) => update("rewardMinPoints", value)} />
-          <TextInput label="最高奖励积分" value={settings.rewardMaxPoints} onChange={(value) => update("rewardMaxPoints", value)} />
+          <TextInput label="最低奖励积分" name="rewardMinPoints" value={settings.rewardMinPoints} onChange={(value) => update("rewardMinPoints", value)} />
+          <TextInput label="最高奖励积分" name="rewardMaxPoints" value={settings.rewardMaxPoints} onChange={(value) => update("rewardMaxPoints", value)} />
         </div>
         <p className="mt-3 text-sm text-steel">范围包含上下限，须为正整数。接受同类型同分类的随机挑战，24 小时内通过可再获得一次原奖励。</p>
       </section>
-      <section className="surface p-5">
+      <section id="settings-general" className="surface scroll-mt-6 p-5">
         <h2 className="text-xl font-black">基础设置</h2>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <TextInput
             label="平台名称"
-            value={settings.siteName}
+            name="siteName" value={settings.siteName}
             onChange={(value) => update("siteName", value)}
           />
           <TextInput
@@ -292,7 +345,7 @@ export function SettingsForm({
         </div>
       </section>
 
-      <section className="surface p-5">
+      <section id="settings-identity" className="surface scroll-mt-6 p-5">
         <h2 className="text-xl font-black">浏览器标签设置</h2>
         <p className="mt-2 text-sm font-semibold text-ink-600">
           控制浏览器标签页显示的名称和小图标。名称留空时自动使用平台名称。
@@ -348,7 +401,7 @@ export function SettingsForm({
         </div>
       </section>
 
-      <section className="surface p-5">
+      <section id="settings-records" className="surface scroll-mt-6 p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-xl font-black">备案信息</h2>
@@ -367,14 +420,14 @@ export function SettingsForm({
             maxLength={ICP_RECORD_NUMBER_MAX_CHARS}
             onChange={(value) => update("icpRecordNumber", value)}
             placeholder="例如：陕ICP备2026021441号-1"
-            value={settings.icpRecordNumber}
+            name="icpRecordNumber" value={settings.icpRecordNumber}
           />
           <TextInput
             label="公安备案号"
             maxLength={PUBLIC_SECURITY_RECORD_NUMBER_MAX_CHARS}
             onChange={(value) => update("publicSecurityRecordNumber", value)}
             placeholder="审核通过后填写，例如：陕公网安备61011302000000号"
-            value={settings.publicSecurityRecordNumber}
+            name="publicSecurityRecordNumber" value={settings.publicSecurityRecordNumber}
           />
         </div>
 
@@ -425,21 +478,21 @@ export function SettingsForm({
         </div>
       </section>
 
-      <section className="surface p-5">
+      <section id="settings-limits" className="surface scroll-mt-6 p-5">
         <h2 className="text-xl font-black">评测默认设置</h2>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <TextInput
             label="默认时间限制（ms）"
             min={1}
             type="number"
-            value={settings.defaultTimeLimitMs}
+            name="defaultTimeLimitMs" value={settings.defaultTimeLimitMs}
             onChange={(value) => update("defaultTimeLimitMs", value)}
           />
           <TextInput
             label="默认内存限制（MB）"
             min={1}
             type="number"
-            value={settings.defaultMemoryLimitMb}
+            name="defaultMemoryLimitMb" value={settings.defaultMemoryLimitMb}
             onChange={(value) => update("defaultMemoryLimitMb", value)}
           />
         </div>
@@ -453,7 +506,7 @@ export function SettingsForm({
         </div>
       </section>
 
-      <section className="surface p-5">
+      <section id="settings-ai" className="surface scroll-mt-6 p-5">
         <h2 className="text-xl font-black">AI 助手设置</h2>
         <p className="mt-2 text-sm font-semibold text-ink-600">
           编程题与选择判断题可以使用不同服务商、模型和思考模式。API Key
@@ -613,7 +666,7 @@ export function SettingsForm({
         </div>
       </section>
 
-      <section className="surface p-5">
+      <section id="settings-registration" className="surface scroll-mt-6 p-5">
         <h2 className="text-xl font-black">注册设置</h2>
         <label className="mt-5 inline-flex items-center gap-3 text-sm font-bold text-ink-800">
           <input
@@ -630,20 +683,25 @@ export function SettingsForm({
         </p>
       </section>
 
-      {message ? (
-        <p className="border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
-          {message}
-        </p>
-      ) : null}
-      {error ? (
-        <p className="border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
-          {error}
-        </p>
-      ) : null}
-      <button className="btn btn-primary justify-center" disabled={pending} type="submit">
-        <Save size={16} />
-        {pending ? "保存中..." : "保存设置"}
-      </button>
+      </fieldset>
+      <footer className="surface manage-save-bar flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1 text-sm">
+          {error && <p id="settings-error" role="alert" className="font-semibold text-rose-700">{error}</p>}
+          {conflict && <p>已保留本页输入。请在
+            <a href="/admin/settings" target="_blank" rel="noopener noreferrer" className="font-bold text-steel underline">新标签页核对最新设置</a>
+            ，在最新版本上重新修改。
+          </p>}
+          {!error && !conflict && (
+            <p role="status" className={message ? "font-bold text-emerald-700" : "text-ink-700"}>
+              {message || (pending ? "正在保存所有分组" : dirty ? "有未保存的修改" : "保存时将更新全部分组")}
+            </p>
+          )}
+        </div>
+        <button className="btn btn-primary justify-center" aria-busy={pending} disabled={pending || conflict} type="submit">
+          <Save size={16} />
+          {pending ? "保存中..." : "保存设置"}
+        </button>
+      </footer>
     </form>
   );
 }

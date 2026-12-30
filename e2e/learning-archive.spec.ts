@@ -70,6 +70,7 @@ test("复发后已改正的题能查到、对照、标注、复测，教师备�
   await directorySearch.fill(prefix + "student");
   const directory = page.getByRole("region", { name: "学生目录" });
   await expect(directory.getByRole("link")).toHaveCount(1);
+  await expect(directory.locator('button[aria-current="location"]')).toHaveCount(1);
   await directory.getByRole("link").click();
   await expect(page.getByRole("heading", { name: prefix + "student 的学情" })).toHaveCount(1);
   await page.getByRole("link", { name: /返回学情看板/ }).click();
@@ -93,6 +94,11 @@ test("复发后已改正的题能查到、对照、标注、复测，教师备�
   await expect(search).toHaveValue("");
   await page.getByLabel("错误经历").selectOption("relapse");
   await page.getByLabel("当前状态").selectOption("fixed");
+  const applied = page.getByRole("group", { name: "已应用的档案筛选条件" });
+  await applied.getByRole("button", { name: /错误经历 · 通过后又错/ }).click();
+  await expect(page.getByLabel("错误经历")).toHaveValue("");
+  await expect(page.getByLabel("当前状态")).toHaveValue("fixed");
+  await page.getByLabel("错误经历").selectOption("relapse");
   await expect(page.getByText("最近已纠正")).toBeVisible();
   await page.getByRole("button", { name: "查看作答轨迹" }).click();
   await expect(page.getByText("待核实的线索")).toBeVisible();

@@ -106,7 +106,7 @@ export function AssignmentHistory({
     if (
       problem.completed &&
       !window.confirm(
-        `题目《${problem.title}》已经完成。移除后不会删除学生的历史提交和代码，但会重新计算本任务进度。确定从编辑草稿中移除吗？`,
+        `题目《${problem.title}》已经完成。保存后将解除这道题的提交与本任务的关联，保留学生的历史提交和代码，并重新计算任务进度。确定从编辑草稿中移除吗？`,
       )
     ) {
       return;
@@ -145,6 +145,7 @@ export function AssignmentHistory({
     body: Record<string, unknown>,
     successMessage = "专项练习已更新",
   ) {
+    if (pendingId !== null) return;
     setPendingId(id);
     setError("");
     setMessage("");
@@ -154,14 +155,15 @@ export function AssignmentHistory({
         headers: { "Content-Type": "application/json", "X-OJ-Staff": operator },
         body: JSON.stringify(body),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error ?? "专项练习更新失败");
+      const data = await response.json();
+      if (!response.ok) return setError(data?.error || "专项练习更新失败");
+      if (data?.assignment?.id !== id) throw new Error();
       setEditingId(null);
       setProblemDraft([]);
       setMessage(successMessage);
       router.refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "专项练习更新失败");
+    } catch {
+      setError("未收到更新确认，当前草稿已保留。请核对任务记录后再试。");
     } finally {
       setPendingId(null);
     }
@@ -206,12 +208,13 @@ export function AssignmentHistory({
         `/api/admin/learning/assignments/${item.id}`,
         { method: "DELETE", headers: { "X-OJ-Staff": operator } },
       );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error ?? "专项练习删除失败");
+      const data = await response.json();
+      if (!response.ok) return setError(data?.error || "专项练习删除失败");
+      if (data?.ok !== true) throw new Error();
       setMessage("专项练习已永久删除。");
       router.refresh();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "专项练习删除失败");
+    } catch {
+      setError("未收到删除确认，请核对任务记录后再试。");
     } finally {
       setPendingId(null);
     }
@@ -390,6 +393,7 @@ export function AssignmentHistory({
                   <div className="flex gap-2">
                     <button
                       className="btn btn-primary"
+                      aria-busy={pendingId === item.id}
                       disabled={
                         pendingId === item.id ||
                         !title.trim() ||
@@ -457,6 +461,7 @@ export function AssignmentHistory({
                     <div className="flex gap-2">
                       <button
                         className="btn btn-secondary"
+                        disabled={pendingId !== null}
                         onClick={() => beginEdit(item)}
                         type="button"
                       >
@@ -465,7 +470,8 @@ export function AssignmentHistory({
                       </button>
                       <button
                         className="btn btn-secondary"
-                        disabled={pendingId === item.id}
+                        disabled={pendingId !== null}
+                        aria-busy={pendingId === item.id}
                         onClick={() =>
                           void patch(
                             item.id,
@@ -476,14 +482,15 @@ export function AssignmentHistory({
                         type="button"
                       >
                         <Archive size={15} />
-                        归档
+                        {pendingId === item.id ? "归档中" : "归档"}
                       </button>
                     </div>
                   ) : (
                     <button
                       aria-label={`永久删除专项练习 ${item.title}`}
                       className="btn btn-danger"
-                      disabled={pendingId === item.id}
+                      disabled={pendingId !== null}
+                      aria-busy={pendingId === item.id}
                       onClick={() => void remove(item)}
                       type="button"
                     >

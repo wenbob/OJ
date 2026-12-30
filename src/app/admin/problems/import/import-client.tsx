@@ -163,7 +163,8 @@ export function ImportClient() {
   const [documentResults, setDocumentResults] = useState<ImportDocumentResult[]>([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
+  const [operation, setOperation] = useState<"read" | "parse" | "confirm" | null>(null);
+  const pending = operation !== null;
   const activeDocument =
     documents.find((document) => document.id === activeDocumentId) ??
     documents[0];
@@ -210,6 +211,8 @@ export function ImportClient() {
       return;
     }
 
+    setOperation("read");
+    try {
     const nextDocuments = await Promise.all(
       files.map(async (file, index) => ({
         id: `${file.name}:${file.size}:${file.lastModified}:${index}`,
@@ -221,60 +224,57 @@ export function ImportClient() {
     setActiveDocumentId(nextDocuments[0].id);
     clearPreview();
     setError("");
+    } catch {
+      setError("无法读取所选文件，请重新选择。");
+    } finally {
+      setOperation(null);
+    }
   }
 
-  async function parsePreview() {
-    setPending(true);
+  async function importProblems(action: "parse" | "confirm") {
+    if (pending) return;
+    const confirming = action === "confirm";
+    if (confirming && (parseErrors.length || !preview.length)) return;
     setError("");
-    clearPreview();
-    if (documents.length === 0) {
-      setPending(false);
-      setError("请先选择 Markdown 文档");
-      return;
+    if (!confirming) { clearPreview(); }
+    setOperation(action);
+    try {
+      const response = await fetch("/api/admin/problems/import/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(confirming
+          ? { problems: preview, defaultDifficulty, defaultCategory }
+          : { documents, defaultDifficulty, defaultCategory }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(typeof data?.error === "string" ? data.error : confirming ? "导入失败" : "解析失败");
+        return;
+      }
+      if (!confirming) {
+        if (!Array.isArray(data.problems) || !Array.isArray(data.errors) || !Array.isArray(data.documents)) throw new Error();
+        if (data.problems.some((item: ParsedProblem) => !item?.title || !Array.isArray(item.samples))) throw new Error();
+        setPreview(data.problems);
+        setParseErrors(data.errors);
+        setDocumentResults(data.documents);
+        return;
+      }
+      if (data.count !== preview.length) throw new Error();
+      setPreview([]);
+      router.push("/admin/problems?problemType=" + (preview[0]?.problemType ?? "programming"));
+    } catch {
+      if (confirming) setPreview([]);
+      setError(confirming
+        ? "暂时无法确认导入结果，请先核对题库，避免重复导入。"
+        : "解析失败，请检查连接后重试。文档已保留。");
+    } finally {
+      setOperation(null);
     }
-    const response = await fetch("/api/admin/problems/import/parse", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ documents, defaultDifficulty, defaultCategory }),
-    });
-    const data = await response.json();
-    setPending(false);
-
-    if (!response.ok) {
-      setError(data.error ?? "解析失败");
-      return;
-    }
-    setPreview(Array.isArray(data.problems) ? data.problems : []);
-    setDocumentResults(
-      Array.isArray(data.documents) ? data.documents : [],
-    );
-    setParseErrors(Array.isArray(data.errors) ? data.errors : []);
-  }
-
-  async function confirmImport() {
-    setPending(true);
-    setError("");
-    const response = await fetch("/api/admin/problems/import/confirm", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ problems: preview, defaultDifficulty, defaultCategory }),
-    });
-    const data = await response.json();
-    setPending(false);
-
-    if (!response.ok) {
-      setError(data.error ?? "导入失败");
-      return;
-    }
-
-    router.push(
-      `/admin/problems?problemType=${preview[0]?.problemType ?? "programming"}`,
-    );
   }
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_520px]">
-      <section className="surface p-5">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-5 2xl:grid-cols-2">
+      <fieldset className="surface min-w-0 p-5" disabled={pending}>
         <div className="flex flex-col gap-3 border-b border-ink-950/10 pb-5 md:flex-row md:items-center md:justify-between">
           <div>
             <PageHeading kind="import" className="">Markdown 导入题目</PageHeading>
@@ -347,7 +347,8 @@ export function ImportClient() {
           </div>
         </div>
         <textarea
-          className="field mt-3 min-h-[620px] resize-y font-mono text-sm leading-6"
+          aria-label="Markdown 题目内容"
+          className="field mt-3 min-h-[clamp(260px,48dvh,580px)] resize-y font-mono text-sm leading-6"
           onChange={(event) => {
             const markdown = event.target.value;
             setDocuments((current) =>
@@ -366,7 +367,7 @@ export function ImportClient() {
             默认难度
             <input
               className="field"
-              onChange={(event) => setDefaultDifficulty(event.target.value)}
+              onChange={(event) => { setDefaultDifficulty(event.target.value); clearPreview(); }}
               value={defaultDifficulty}
             />
           </label>
@@ -374,18 +375,18 @@ export function ImportClient() {
             默认分类
             <input
               className="field"
-              onChange={(event) => setDefaultCategory(event.target.value)}
+              onChange={(event) => { setDefaultCategory(event.target.value); clearPreview(); }}
               value={defaultCategory}
             />
           </label>
         </div>
         {error ? (
-          <p className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
+          <p role="alert" className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
             {error}
           </p>
         ) : null}
         {parseErrors.length > 0 ? (
-          <div className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
+          <div role="alert" className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
             <p>Markdown 格式有误，暂时不能导入：</p>
             <ul className="mt-2 list-inside list-disc">
               {parseErrors.map((item) => (
@@ -394,49 +395,58 @@ export function ImportClient() {
             </ul>
           </div>
         ) : null}
+        <p role="status" className="mt-4 text-sm leading-6 text-ink-700 [overflow-wrap:anywhere]">
+          {operation === "read" ? "正在读取文档…" : preview.length > 0 && !parseErrors.length
+            ? "将 " + documentResults.length + " 个文档中的 " + preview.length + " 道题加入日常题库。请先核对预览。"
+            : "解析预览仅检查文档，确认导入后才会写入题库。"}
+        </p>
         <div className="mt-5 flex flex-wrap gap-3">
           <button
             className="btn btn-secondary"
             disabled={pending}
-            onClick={parsePreview}
+            aria-busy={operation === "parse"}
+            onClick={() => void importProblems("parse")}
             type="button"
           >
             <Search size={16} />
-            解析预览
+            {operation === "parse" ? "解析中…" : "解析预览"}
           </button>
           <button
             className="btn btn-primary"
             disabled={pending || preview.length === 0 || parseErrors.length > 0}
-            onClick={confirmImport}
+            aria-busy={operation === "confirm"}
+            onClick={() => void importProblems("confirm")}
             type="button"
           >
             <Check size={16} />
-            确认导入
+            {operation === "confirm" ? "导入中…" : "确认导入"}
           </button>
         </div>
-      </section>
+      </fieldset>
 
-      <aside className="surface p-5">
+      <aside className="surface min-w-0 p-5 [overflow-wrap:anywhere]">
         <h2 className="text-xl font-black">解析结果</h2>
+        {documentResults.length > 0 && (
+          <ul className="mt-3 grid divide-y divide-ink-950/10 text-sm">
+            {documentResults.map((document) => (
+              <li key={document.index} className="py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong>{document.name}</strong>
+                  <UiBadge tone={document.errors.length > 0 ? "warning" : "info"}>
+                    {document.problemCount} 题 · {document.errors.length ? "需修正" : "可导入"}
+                  </UiBadge>
+                </div>
+                {document.errors.map((detail, index) => <p key={index} className="mt-1 text-rose-700">{detail}</p>)}
+              </li>
+            ))}
+          </ul>
+        )}
         {preview.length > 0 ? (
           <div className="mt-5 grid gap-5">
             <p className="border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700">
               共解析 {documentResults.length} 个文档、{preview.length} 道题；编程题 {preview.filter((problem) => problem.problemType === "programming").length} 道，选择判断题 {preview.filter((problem) => problem.problemType === "objective").length} 道
             </p>
-            <div className="flex flex-wrap gap-2">
-              {documentResults.map((document) => (
-                <UiBadge
-                  className={`border px-2 py-1 text-xs font-black ${
-                    document.errors.length > 0
-                      ? "border-rose-200 bg-rose-50 text-rose-700"
-                      : "border-steel/20 bg-steel/10 text-steel"
-                  }`}
-                  key={`${document.index}-${document.name}`}
-                >
-                  {document.name} · {document.problemCount} 题
-                </UiBadge>
-              ))}
-            </div>
+
             {preview.map((problem, problemIndex) => (
               <details
                 className="border border-ink-950/10 bg-white/65 p-4 open:bg-white/82"
@@ -444,7 +454,10 @@ export function ImportClient() {
                 open={problemIndex === 0}
               >
                 <summary className="cursor-pointer text-lg font-black">
-                  题目 {problemIndex + 1}：{problem.title}
+                  题目 {problemIndex + 1} · {problem.title}
+                  <span className="ml-2 text-sm font-semibold text-steel">{problem.problemType === "objective"
+                    ? "选择判断 · " + (problem.objectiveItems?.length ?? 0) + " 小题"
+                    : "编程 · " + problem.samples.length + " 组样例"}</span>
                 </summary>
                 <div className="mt-4 grid gap-4">
                   <div className="flex flex-wrap gap-2">

@@ -13,11 +13,14 @@ import {
   ListOrdered,
   LoaderCircle,
   Pencil,
+  Plus,
   Save,
   Trash2,
 } from "lucide-react";
 import type { DragEvent, FormEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useManagementConfirm } from "../_components/ManagementConfirm";
+import { useManagementEditor } from "../_components/useManagementEditor";
 import { ProblemTypeBadge } from "@/components/ProblemTypeBadge";
 import {
   parseObjectiveItems,
@@ -66,6 +69,9 @@ export function ProblemManager({
   initialSort: ProblemListSort;
   openCreateForm: boolean;
 }) {
+  const { confirmAction, confirmation } = useManagementConfirm();
+  const { open: editorOpen, show, hide, panel } = useManagementEditor(openCreateForm);
+  const [archiving, setArchiving] = useState<number | "bulk" | null>(null);
   const [categoryOptions, setCategoryOptions] = useState(categories);
   const [difficultyOptions, setDifficultyOptions] = useState(difficulties);
   const [listFilters, setListFilters] = useState(initialFilters);
@@ -113,22 +119,13 @@ export function ProblemManager({
   const hasExtraFilters = Boolean(listFilters.q || listFilters.difficulty || listFilters.completion !== "all");
   // Keep the previous result visible during filtering, but do not act on rows
   // until the table and the selected filters refer to the same response.
-  const listUnavailable = listLoading || Boolean(listError);
+  const writing = pending || archiving !== null || categoryPending || savingCurrentOrder || movingProblemId !== null;
+  const listUnavailable = listLoading || Boolean(listError) || writing || editorOpen || loadingProblemId !== null;
   const orderBlocked = hasExtraFilters || listUnavailable;
 
   function listHref(category = selectedCategory, page = pagination.page, problemType = selectedProblemType, sort = selectedSort, filters = listFilters) {
     return problemLibraryHref({ ...filters, category, problemType }, { basePath: "/admin/problems", page, pageSize: pagination.pageSize, sort });
   }
-
-  useEffect(() => {
-    if (!openCreateForm) return;
-    document.getElementById("problem-create-form")?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-      block: "start",
-    });
-  }, [openCreateForm]);
 
   function resetProblemDrag() {
     setDraggedProblemId(null);
@@ -156,7 +153,8 @@ export function ProblemManager({
       const data = await response.json();
       if (requestId !== reloadRequestIdRef.current) return;
       if (response.ok) {
-        const nextProblems: ProblemItem[] = data.items ?? data.problems ?? [];
+        const nextProblems: ProblemItem[] = data.items ?? data.problems;
+        if (!Array.isArray(nextProblems)) throw new Error();
         setProblems(nextProblems);
         setSelectedIds([]);
         setPagination({
@@ -322,14 +320,25 @@ export function ProblemManager({
     });
   }
 
-  async function editProblem(problem: ProblemItem) {
+  function createProblem(trigger: HTMLElement) {
+    setForm(createBlankProblemForm({ problemType: selectedProblemType, category: selectedCategory || "基础语法" }));
+    setEditingId(null);
+    setMessage("");
+    setError("");
+    show(trigger);
+  }
+
+  async function editProblem(problem: ProblemItem, trigger: HTMLElement) {
+    if (listUnavailable) return;
+    const requestId = reloadRequestIdRef.current;
     setError("");
     setMessage("");
     setLoadingProblemId(problem.id);
     try {
       const response = await fetch(`/api/admin/problems/${problem.id}`);
       const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.problem) {
+      if (requestId !== reloadRequestIdRef.current) return;
+      if (!response.ok || data.problem?.id !== problem.id || !Array.isArray(data.problem.testCases)) {
         setError(data.error ?? "题目详情加载失败");
         return;
       }
@@ -369,13 +378,9 @@ export function ProblemManager({
               },
             ],
       });
-      document.getElementById("problem-create-form")?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "auto"
-          : "smooth",
-        block: "start",
-      });
+      show(trigger);
     } catch {
+      if (requestId !== reloadRequestIdRef.current) return;
       setError("题目详情加载失败，请稍后重试");
     } finally {
       setLoadingProblemId(null);
@@ -383,6 +388,10 @@ export function ProblemManager({
   }
 
   function resetForm() {
+    hide();
+    if (new URLSearchParams(window.location.search).has("create")) {
+      window.history.replaceState(window.history.state, "", listHref());
+    }
     setEditingId(null);
     setForm(createBlankProblemForm());
     setError("");
@@ -391,6 +400,7 @@ export function ProblemManager({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const validationError = validateProblemForm(form);
     if (validationError) {
       setError(validationError);
@@ -416,6 +426,7 @@ export function ProblemManager({
         return;
       }
 
+      if (!Number.isInteger(data.problem?.id)) throw new Error();
       setCategoryOptions((current) =>
         form.category
           ? Array.from(new Set([...current, form.category]))
@@ -430,7 +441,7 @@ export function ProblemManager({
         selectedProblemType,
       );
     } catch {
-      setError("网络异常，保存题目失败，请检查连接后重试");
+      setError("保存结果暂时无法确认，已保留输入。请先检查题库，再决定是否重试。");
     } finally {
       setPending(false);
     }
@@ -452,69 +463,42 @@ export function ProblemManager({
     setSelectedIds(problems.map((problem) => problem.id));
   }
 
-  async function deleteProblem(problem: ProblemItem) {
-    if (
-      !confirm(
-        `确定要下架题目《${problem.title}》吗？下架后学生不能继续作答，但历史提交和天梯积分会完整保留。`,
-      )
-    ) {
-      return;
-    }
+  async function archiveProblems(problem?: ProblemItem) {
+    if (listUnavailable) return;
+    const selected = problem ? [problem] : problems.filter(item => selectedIds.includes(item.id));
+    if (!selected.length || (!problem && selected.length !== selectedIds.length)) return;
+    if (!await confirmAction({
+      title: "下架本页选中的 " + selected.length + " 道题？",
+      details: "下架后学生不能继续作答，相关翻倍挑战将取消。历史提交和天梯积分保留。",
+      objects: selected.map(item => "#" + item.id + " · " + item.title),
+      action: "确认下架",
+      destructive: true,
+    })) return;
+
+    setArchiving(problem?.id ?? "bulk");
     setMessage("");
     setError("");
     try {
-      const response = await fetch(`/api/admin/problems/${problem.id}`, {
-        method: "DELETE",
-      });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok) {
-        setMessage("已下架 1 道题，历史提交和积分已保留");
-        await reload();
-      } else {
-        setError(data.error ?? "下架题目失败");
-      }
-    } catch {
-      setError("网络异常，下架题目失败，请检查连接后重试");
-    }
-  }
-
-  async function bulkDeleteProblems() {
-    if (selectedIds.length === 0) return;
-
-    const selectedProblems = problems.filter((problem) => selectedIds.includes(problem.id));
-    const confirmText =
-      selectedIds.length === 1 && selectedProblems[0]
-        ? `确定要下架题目《${selectedProblems[0].title}》吗？历史提交和天梯积分会保留。`
-        : `确定要下架选中的 ${selectedIds.length} 道题吗？题目会从题库隐藏，但历史提交和天梯积分会完整保留。`;
-
-    if (!confirm(confirmText)) return;
-
-    setPending(true);
-    setMessage("");
-    setError("");
-
-    try {
-      const response = await fetch("/api/admin/problems/bulk-delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ problemIds: selectedIds }),
-      });
-      const data = await response.json().catch(() => ({}));
-
+      const response = problem
+        ? await fetch("/api/admin/problems/" + problem.id, { method: "DELETE" })
+        : await fetch("/api/admin/problems/bulk-delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ problemIds: selected.map(item => item.id) }),
+          });
+      const data = await response.json();
       if (!response.ok) {
-        setError(data.error ?? "批量下架失败");
+        setError(typeof data.error === "string" ? data.error : "下架题目失败");
         return;
       }
-
-      setMessage(
-        `已下架 ${data.archivedCount ?? data.deletedCount ?? 0} 道题，历史提交和积分已保留`,
-      );
+      if (!Number.isInteger(data.archivedCount)) throw new Error();
+      setMessage("已下架 " + data.archivedCount + " 道题，历史提交和积分已保留");
       setSelectedIds([]);
-      await reload(selectedCategory, pagination.page);
+      await reload();
     } catch {
-      setError("网络异常，批量下架失败，请检查连接后重试");
+      setError("暂时无法确认下架结果，请重新查询题库后再试。");
     } finally {
-      setPending(false);
+      setArchiving(null);
     }
   }
 
@@ -543,6 +527,7 @@ export function ProblemManager({
         setError(data.error ?? "调整题目顺序失败");
         return;
       }
+      if (typeof data?.moved !== "boolean") throw new Error();
       if (!data.moved) {
         setMessage(direction === "up" ? "已经是第一道题" : "已经是最后一道题");
         return;
@@ -675,6 +660,7 @@ export function ProblemManager({
         );
         return;
       }
+      if (typeof data?.moved !== "boolean") throw new Error();
       if (data.moved === false) {
         setMessage("题目位置没有变化");
         await reload(
@@ -715,13 +701,12 @@ export function ProblemManager({
       : selectedProblemType === "programming"
         ? "全部编程题"
         : "全部选择判断题";
-    if (
-      !confirm(
-        `确定将“${problemSortLabels[selectedSort]}”保存为${scope}的自定义题序吗？学生题库会立即跟随新的顺序。`,
-      )
-    ) {
-      return;
-    }
+    if (!await confirmAction({
+      title: "保存当前题序？",
+      details: "本次更新包括全部分页，学生和老师将立即看到新的自定义顺序。",
+      objects: [scope + " · 共 " + pagination.total + " 道题", "排序方式 · " + problemSortLabels[selectedSort]],
+      action: "保存题序",
+    })) return;
 
     setSavingCurrentOrder(true);
     setMessage("");
@@ -741,6 +726,7 @@ export function ProblemManager({
         setError(data.error ?? "保存当前题序失败");
         return;
       }
+      if (data?.sort !== "custom" || !Number.isInteger(data.updatedCount)) throw new Error();
 
       const query = new URLSearchParams({
         problemType: selectedProblemType,
@@ -861,12 +847,10 @@ export function ProblemManager({
         setError(data.error ?? "保存分类顺序失败");
         return;
       }
-      const savedCategories = Array.isArray(data.categories)
-        ? data.categories.filter(
-            (category: unknown): category is string =>
-              typeof category === "string" && Boolean(category.trim()),
-          )
-        : categoryDraft;
+      if (!data?.ok || !Array.isArray(data.categories)) throw new Error();
+      const savedCategories = data.categories.filter(
+        (category: unknown): category is string => typeof category === "string" && Boolean(category.trim()),
+      );
       setCategoryOptions(savedCategories);
       setCategoryDraft(savedCategories);
       setCategorySortOpen(false);
@@ -879,24 +863,30 @@ export function ProblemManager({
   }
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_520px]">
-      <section className="surface overflow-hidden">
+    <div className="manage-layout manage-problems">
+      {confirmation}
+      <div className="manage-panels" data-edit-open={editorOpen}>
+      <section className="surface overflow-hidden manage-directory">
+        <fieldset disabled={writing} className="min-w-0">
         <div className="flex flex-col gap-3 border-b border-ink-950/10 p-5 md:flex-row md:items-center md:justify-between">
-          <div>
-            <p className="arena-kicker">
-              Problem Admin
-            </p>
-            <PageHeading kind="problem" className="mt-2">题目管理</PageHeading>
-            <p className="mt-2 text-sm font-semibold text-ink-600">
+          <div className="flex flex-wrap items-center gap-3">
+            <PageHeading kind="problem">题目管理</PageHeading>
+            <p className="text-sm font-semibold text-ink-600">
               共 {pagination.total} 道题 · 当前 {problems.length} 道
             </p>
           </div>
-          <Link className="btn btn-primary" href="/admin/problems/import">
+          <div className="flex flex-wrap gap-2">
+          <button className="btn btn-primary" type="button" disabled={listUnavailable} onClick={(event) => createProblem(event.currentTarget)}>
+            <Plus size={16} />新增题目
+          </button>
+          <Link className="btn btn-secondary" href="/admin/problems/import">
             <FileUp size={16} />
             导入 Markdown 题目
           </Link>
+          </div>
         </div>
-        <div className="border-b border-ink-950/10 p-5">
+        <div className="border-b border-ink-950/10 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-3">
           <div className="flex flex-wrap gap-2">
             <CategoryButton
               active={selectedProblemType === "programming"}
@@ -911,12 +901,12 @@ export function ProblemManager({
               选择判断题
             </CategoryButton>
           </div>
-          <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="grid min-w-52 gap-2 text-sm font-bold text-ink-800">
+          <div className="flex flex-1 flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex flex-wrap items-center gap-2 text-sm font-bold text-ink-800">
                 管理员查看排序
                 <select
-                  className="field"
+                  className="field manage-sort-select"
                   disabled={movingProblemId !== null || savingCurrentOrder}
                   onChange={(event) =>
                     void selectSort(event.target.value as ProblemListSort)
@@ -933,6 +923,7 @@ export function ProblemManager({
               {selectedSort !== "custom" ? (
                 <button
                   className="btn btn-primary px-3 py-2"
+                  aria-busy={savingCurrentOrder}
                   disabled={orderBlocked || savingCurrentOrder || movingProblemId !== null}
                   onClick={() => void saveCurrentProblemOrder()}
                   type="button"
@@ -942,11 +933,12 @@ export function ProblemManager({
                 </button>
               ) : null}
             </div>
-            <p className="max-w-xl text-xs font-semibold leading-5 text-ink-600">
+            <p className="max-w-sm text-xs font-semibold leading-5 text-ink-600">
               {hasExtraFilters ? "当前结果已按搜索、难度或通过状态筛选；清空筛选后可调整和保存题序。" : selectedSort === "custom"
-                ? "可拖动当前页题目快速排序；跨页继续使用上下按钮。学生端会跟随保存后的顺序。"
-                : "当前是管理员预览；可将当前筛选范围的全部分页保存为自定义题序。"}
+                ? "拖动调整本页题序，跨页使用上下箭头。调整后立即生效。"
+                : "当前是管理员预览。保存后，当前范围的全部分页使用新题序。"}
             </p>
+          </div>
           </div>
           <ProblemLibraryFilters
             key={listHref()}
@@ -1077,10 +1069,11 @@ export function ProblemManager({
             </div>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-950/10 bg-white/45 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-950/10 bg-white/45 px-5 py-3">
           <label className="inline-flex items-center gap-2 text-sm font-black text-ink-800">
             <input
               checked={allCurrentPageSelected}
+              ref={(input) => { if (input) input.indeterminate = selectedIds.length > 0 && !allCurrentPageSelected; }}
               disabled={listUnavailable || pending || problems.length === 0}
               onChange={toggleCurrentPage}
               type="checkbox"
@@ -1093,26 +1086,31 @@ export function ProblemManager({
                 <LoaderCircle aria-hidden className="ui-busy" size={16} />正在更新题目列表…
               </span>
             ) : (
-              <span className="text-sm font-semibold text-ink-600">已选择 {selectedIds.length} 道题</span>
+              <span className="text-sm font-semibold text-ink-600">本页已选择 {selectedIds.length} 道题</span>
+            )}
+            {selectedIds.length > 0 && (
+              <button type="button" className="btn btn-secondary" disabled={listUnavailable} onClick={() => setSelectedIds([])}>清空选择</button>
             )}
             <button
               className="btn btn-danger px-3 py-2"
+              aria-busy={archiving === "bulk"}
               disabled={listUnavailable || selectedIds.length === 0 || pending}
-              onClick={bulkDeleteProblems}
+              onClick={() => void archiveProblems()}
               type="button"
             >
               <Trash2 size={15} />
-              批量下架
+              {archiving === "bulk" ? "下架中…" : "批量下架"}
             </button>
           </div>
         </div>
+        {!editorOpen && error ? <div className="px-5"><p role="alert" className="manage-response">{error}</p></div> : null}
         {message ? (
-          <p className="mx-5 mt-4 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
+          <p role="status" className="mx-5 mt-4 border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
             {message}
           </p>
         ) : null}
         <div className="overflow-x-auto">
-          <table aria-busy={listLoading} className="w-full min-w-[980px] border-collapse">
+          <table aria-busy={listLoading} className="manage-table w-full border-collapse">
             <thead>
               <tr className="border-b border-ink-950/10 bg-white/55 text-left">
                 <th className="table-head px-5 py-3">选择</th>
@@ -1151,7 +1149,7 @@ export function ProblemManager({
                       type="checkbox"
                     />
                   </td>
-                  <td className="px-5 py-4">
+                  <td className="manage-reorder px-5 py-4" aria-busy={movingProblemId === problem.id}>
                     {selectedSort === "custom" ? (
                       <div className="flex items-center gap-2">
                         <button
@@ -1179,7 +1177,7 @@ export function ProblemManager({
                           <GripVertical size={16} />
                         </button>
                         <span className="min-w-8 text-center text-xs font-black text-steel">
-                          #{problem.sortPosition}
+                          {movingProblemId === problem.id ? <LoaderCircle className="ui-busy" size={16} aria-label="正在调整题序" /> : "#" + problem.sortPosition}
                         </span>
                         <button
                           aria-label={`上移题目 ${problem.title}`}
@@ -1220,20 +1218,20 @@ export function ProblemManager({
                       </span>
                     )}
                   </td>
-                  <td className="max-w-md break-words px-5 py-4 font-black"><span className="mb-1 block text-xs font-semibold text-ink-500">题号 #{problem.id}</span>{problem.title}</td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td className="manage-title max-w-md break-words px-5 py-4 font-black"><span className="mb-1 block text-xs font-semibold text-ink-500">题号 #{problem.id}</span>{problem.title}</td>
+                  <td data-label="难度" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {problem.difficulty}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="分类" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {problem.category}
                   </td>
                   <td className="px-5 py-4">
                     <ProblemTypeBadge type={problem.problemType} />
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="测试点 / 小题" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     {problem.itemCount}
                   </td>
-                  <td className="px-5 py-4 text-sm font-semibold text-ink-700">
+                  <td data-label="提交" className="px-5 py-4 text-sm font-semibold text-ink-700">
                     <Link
                       className="font-black text-steel underline-offset-4 hover:text-clay hover:underline"
                       href={`/admin/submissions?problemId=${problem.id}`}
@@ -1242,12 +1240,13 @@ export function ProblemManager({
                       {problem.submissions ?? problem._count?.submissions ?? 0}
                     </Link>
                   </td>
-                  <td className="px-5 py-4">
+                  <td className="manage-controls px-5 py-4">
                     <div className="flex justify-end gap-2">
                       <button
                         className="btn btn-secondary px-3 py-2"
                         disabled={listUnavailable || loadingProblemId !== null || pending}
-                        onClick={() => void editProblem(problem)}
+                        aria-busy={loadingProblemId === problem.id}
+                        onClick={(event) => void editProblem(problem, event.currentTarget)}
                         type="button"
                       >
                         <Pencil size={15} />
@@ -1256,11 +1255,12 @@ export function ProblemManager({
                       <button
                         className="btn btn-danger px-3 py-2"
                         disabled={listUnavailable || pending}
-                        onClick={() => deleteProblem(problem)}
+                        aria-busy={archiving === problem.id}
+                        onClick={() => void archiveProblems(problem)}
                         type="button"
                       >
                         <Trash2 size={15} />
-                        下架
+                        {archiving === problem.id ? "下架中…" : "下架"}
                       </button>
                     </div>
                   </td>
@@ -1302,8 +1302,9 @@ export function ProblemManager({
             </button>
           </div>
         </div>
+        </fieldset>
       </section>
-
+      <div ref={panel} className="manage-editor" hidden={!editorOpen}>
       <ProblemEditorForm
         addObjectiveOption={addObjectiveOption}
         editingId={editingId}
@@ -1319,6 +1320,8 @@ export function ProblemManager({
         updateObjectiveOption={updateObjectiveOption}
         updateTestCase={updateTestCase}
       />
+      </div>
+      </div>
     </div>
   );
 }

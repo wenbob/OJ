@@ -48,6 +48,7 @@ export function AssignmentBuilder({
   }
 
   async function createAssignment() {
+    if (pending) return;
     setSending(true);
     setError("");
     setMessage("");
@@ -64,14 +65,15 @@ export function AssignmentBuilder({
         }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "专项练习下发失败");
+      if (!response.ok) return setError(data?.error || "专项练习下发失败");
+      if (!Number.isInteger(data?.assignment?.id)) throw new Error();
       setMessage("专项练习已下发，学生端会立即显示。");
       setSelected([]);
       setNote("");
       setDueAt("");
       startRefresh(() => router.refresh());
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "专项练习下发失败");
+    } catch {
+      setError("未收到下发确认，请先核对专项练习记录。当前题单已保留。");
     } finally {
       setSending(false);
     }
@@ -130,7 +132,7 @@ export function AssignmentBuilder({
           <label className="grid gap-1 text-xs font-black text-ink-700">截止时间（可选）<input className="field" onChange={(event) => setDueAt(event.target.value)} type="datetime-local" value={dueAt} /></label>
           {error ? <p className="border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-700" role="alert">{error}</p> : null}
           {message ? <p className="border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-700">{message}</p> : null}
-          <button className="btn btn-primary w-full" disabled={pending || hasConflict || selected.length < 1 || selected.length > 10 || !title.trim()} onClick={createAssignment} type="button"><Send size={16} />{sending ? "正在下发" : refreshing ? "正在更新推荐" : "确认下发"}</button>
+          <button className="btn btn-primary w-full" aria-busy={pending} disabled={pending || hasConflict || selected.length < 1 || selected.length > 10 || !title.trim()} onClick={createAssignment} type="button"><Send size={16} />{sending ? "正在下发" : refreshing ? "正在更新推荐" : "确认下发"}</button>
         </div>
       </fieldset>
     </section>

@@ -120,6 +120,7 @@ test("组题按账号恢复并保留锁定项，冲突零写入，按个人错�
     await page.getByLabel("建议数量").selectOption("3");
     await expect(button("确认下发编程专项")).toHaveCount(0);
     await button("预览编程专项").click();
+    await expect(button("确认下发编程专项")).toBeEnabled();
     // Another tab can replace this page's login cookie without reloading it.
     const originalCookies = await page.context().cookies();
     const switched = await page.context().request.post("/api/auth/login", {

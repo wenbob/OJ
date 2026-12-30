@@ -257,6 +257,7 @@ export function AiProviderProfileEditor({
           AI 服务商
           <select
             className="field"
+            disabled={modelPending}
             onChange={(event) =>
               changeProvider(event.target.value as AiProviderId)
             }
@@ -271,6 +272,8 @@ export function AiProviderProfileEditor({
           Base URL
           <input
             className="field"
+            name={keys.baseUrl}
+            disabled={modelPending}
             maxLength={300}
             onChange={(event) => changeBaseUrl(event.target.value)}
             readOnly={provider !== "custom"}
@@ -331,6 +334,7 @@ export function AiProviderProfileEditor({
 
       <div className="mt-4 grid gap-4 md:grid-cols-2 2xl:grid-cols-1">
         <TextInput
+          name={keys.model}
           label="模型 ID（可手工填写）"
           maxLength={200}
           placeholder="例如服务商提供的 Chat 模型 ID"
@@ -424,6 +428,8 @@ function AiPromptEditor({
       <textarea
         className="field mt-3 min-h-48 resize-y font-mono text-sm leading-6"
         disabled={disabled}
+        name={definition.key}
+        aria-label={definition.label + "提示词"}
         maxLength={AI_CUSTOM_PROMPT_MAX_CHARS}
         onChange={(event) => update(definition.key, event.target.value)}
         value={value}
@@ -475,6 +481,7 @@ export function CooldownRow({
       </th>
       <td className="px-4 py-3">
         <CooldownInput
+          name={programmingKey}
           label={`${roleLabel}编程题 AI 触发间隔`}
           value={settings[programmingKey]}
           onChange={(value) => update(programmingKey, value)}
@@ -483,6 +490,7 @@ export function CooldownRow({
       <td className="px-4 py-3">
         {objectiveKey ? (
           <CooldownInput
+            name={objectiveKey}
             label={`${roleLabel}选择判断 AI 触发间隔`}
             value={settings[objectiveKey]}
             onChange={(value) => update(objectiveKey, value)}
@@ -498,10 +506,12 @@ export function CooldownRow({
 }
 
 function CooldownInput({
+  name,
   label,
   onChange,
   value,
 }: {
+  name: string;
   label: string;
   onChange: (value: string) => void;
   value: string;
@@ -511,6 +521,7 @@ function CooldownInput({
       <span className="sr-only">{label}</span>
       <input
         className="field w-28"
+        name={name}
         max={AI_COOLDOWN_MAX_SECONDS}
         min={AI_COOLDOWN_MIN_SECONDS}
         onChange={(event) => onChange(event.target.value)}
@@ -524,6 +535,7 @@ function CooldownInput({
 }
 
 export function TextInput({
+  name,
   label,
   maxLength,
   min,
@@ -532,6 +544,7 @@ export function TextInput({
   type = "text",
   value,
 }: {
+  name?: string;
   label: string;
   maxLength?: number;
   min?: number;
@@ -545,6 +558,7 @@ export function TextInput({
       {label}
       <input
         className="field"
+        name={name}
         maxLength={maxLength}
         min={min}
         placeholder={placeholder}

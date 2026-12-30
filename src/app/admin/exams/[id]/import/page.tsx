@@ -18,7 +18,7 @@ export default async function AdminExamImportPage({ params }: PageProps) {
 
   const exam = await prisma.exam.findUnique({
     where: { id: examId },
-    select: { id: true, title: true, examType: true },
+    select: { id: true, title: true, examType: true, status: true },
   });
   if (!exam) notFound();
 
@@ -37,10 +37,15 @@ export default async function AdminExamImportPage({ params }: PageProps) {
           返回考试编辑
         </Link>
       </div>
-      <ExamImportClient
-        examId={exam.id}
-        examType={normalizeProblemType(exam.examType)}
-      />
+      {exam.status === "draft" ? (
+        <ExamImportClient
+          examId={exam.id}
+          examTitle={exam.title}
+          examType={normalizeProblemType(exam.examType)}
+        />
+      ) : (
+        <p role="status" className="surface p-5">题单已锁定。只能向草稿考试导入新题。</p>
+      )}
     </>
   );
 }

@@ -197,13 +197,14 @@ export function ProblemEditorForm({
     <form
       className="surface scroll-mt-4 p-5"
       id="problem-create-form"
+      aria-busy={pending}
       onSubmit={save}
     >
+      <fieldset disabled={pending}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xl font-black">
           {editingId ? "编辑题目" : "新增题目"}
         </h2>
-        {editingId ? (
           <button
             className="btn btn-secondary px-3 py-2"
             onClick={resetForm}
@@ -212,7 +213,6 @@ export function ProblemEditorForm({
             <X size={15} />
             取消
           </button>
-        ) : null}
       </div>
 
       <div className="mt-5 grid gap-4">
@@ -526,18 +526,20 @@ export function ProblemEditorForm({
       )}
 
       {error ? (
-        <p className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
+        <p role="alert" className="mt-4 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">
           {error}
         </p>
       ) : null}
       <button
         className="btn btn-primary mt-5 w-full"
+        aria-busy={pending}
         disabled={pending}
         type="submit"
       >
         <Save size={16} />
         {pending ? "保存中" : "保存题目"}
       </button>
+      </fieldset>
     </form>
   );
 }

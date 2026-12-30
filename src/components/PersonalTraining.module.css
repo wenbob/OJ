@@ -1,0 +1,12 @@
+@media (prefers-reduced-motion: no-preference) {
+  .replaced {
+    animation: replacement 760ms var(--ease-out-quart);
+  }
+}
+
+@keyframes replacement {
+  0%, 35% {
+    background-color: var(--arena-success-bg);
+    box-shadow: inset 3px 0 var(--arena-success);
+  }
+}

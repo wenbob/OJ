@@ -1,3 +1,4 @@
+import "@/components/recordTable.css";
 // Shared server page for administrator and teacher shells.
 import { UiBadge } from "@/components/UiBadge";
 import { FilterLink } from "@/components/FilterChip";
@@ -42,7 +43,7 @@ export async function StaffAiUsagePage({
             <p className="arena-kicker text-[#d7a062]">AI Learning Audit</p>
             <PageHeading kind="ai" className="mt-2">AI 使用与对话</PageHeading>
             <p className="mt-3 max-w-2xl text-sm font-semibold leading-6 text-[#d7d0c2]">
-              查看学生何时使用 AI、实际调用量与问答内容。系统只保存学生可见问答，不保存代码和模型内部推理。
+              学生使用次数包含缓存命中和有效重放。模型调用只计算实际请求。对话中仅展示学生可见的问答。
             </p>
           </div>
           <WindowTabs basePath={basePath} filters={filters} />
@@ -65,16 +66,16 @@ export async function StaffAiUsagePage({
           <h2 className="mt-1 text-2xl font-black">今日使用时段</h2>
           <p className="mt-2 text-xs font-bold text-ink-600">按北京时间统计进入 AI 处理的请求。</p>
         </div>
-        <div className="grid grid-cols-12 gap-1 px-4 py-6 sm:grid-cols-[repeat(24,minmax(0,1fr))] sm:gap-2">
+        <div className="grid grid-cols-6 gap-x-2 gap-y-5 px-4 py-5 sm:grid-cols-12 xl:grid-cols-[repeat(24,minmax(0,1fr))]">
           {dashboard.hourly.map((item) => (
-            <div className="flex min-h-36 flex-col justify-end" key={item.hour} title={`${item.hour}:00 · ${item.count} 次`}>
-              <span className="mb-1 text-center text-[10px] font-black text-steel">{item.count || ""}</span>
+            <div className="flex min-h-32 flex-col justify-end tabular-nums" key={item.hour} title={`${item.hour}:00 · ${item.count} 次`}>
+              <span className="mb-1 text-center text-xs font-bold text-steel">{item.count || ""}</span>
               <span
-                className="block min-h-1 bg-steel transition-[height]"
-                style={{ height: `${Math.max(4, (item.count / maxHour) * 92)}px` }}
+                className="block rounded-t bg-steel"
+                style={{ height: `${item.count ? Math.max(3, (item.count / maxHour) * 92) : 0}px` }}
               />
-              <span className="mt-2 text-center text-[9px] font-bold text-ink-500">
-                {item.hour % 2 === 0 ? String(item.hour).padStart(2, "0") : ""}
+              <span className="border-t border-ink-950/15 pt-2 text-center text-xs font-semibold text-ink-600">
+                {String(item.hour).padStart(2, "0")}
               </span>
             </div>
           ))}
@@ -90,7 +91,7 @@ export async function StaffAiUsagePage({
         {dashboard.rows.length === 0 ? (
           <AcademyEmptyState compact icon="ai" title="没有符合筛选条件的学生" description="可以调整搜索条件或统计周期。" />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="record-table overflow-x-auto">
             <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-ink-950/[0.04] text-xs font-black text-ink-600">
                 <tr>
@@ -102,14 +103,14 @@ export async function StaffAiUsagePage({
               <tbody className="divide-y divide-ink-950/10">
                 {dashboard.rows.map((row) => (
                   <tr className="hover:bg-steel/[0.04]" key={row.student.id}>
-                    <td className="px-5 py-4 font-black text-ink-950">{row.student.username}</td>
-                    <td className="px-3 py-4"><div className="grid gap-1"><StatusPill good={row.student.aiAccessEnabled} label={`编程 ${row.student.aiAccessEnabled ? "开" : "关"}`} /><StatusPill good={row.student.objectiveAiAccessEnabled} label={`选择判断 ${row.student.objectiveAiAccessEnabled ? "开" : "关"}`} /></div></td>
-                    <td className="data-number px-3 py-4 font-black">{row.usageCount}</td>
-                    <td className="px-3 py-4 font-bold text-ink-700">{row.successCount} / {row.cachedCount} / {row.failedCount}</td>
-                    <td className="data-number px-3 py-4 font-bold">{row.providerCallCount}</td>
-                    <td className="data-number px-3 py-4 font-bold">{formatTokens(row.totalTokens)}</td>
-                    <td className="px-3 py-4 text-xs font-bold text-ink-600">{row.lastUsedAt ? formatDateTime(row.lastUsedAt) : "尚未使用"}</td>
-                    <td className="px-5 py-4 text-right">
+                    <td data-label="学生" className="px-5 py-4 font-black text-ink-950">{row.student.username}</td>
+                    <td data-label="AI 权限" className="px-3 py-4"><div className="grid gap-1"><StatusPill good={row.student.aiAccessEnabled} label={`编程 ${row.student.aiAccessEnabled ? "开" : "关"}`} /><StatusPill good={row.student.objectiveAiAccessEnabled} label={`选择判断 ${row.student.objectiveAiAccessEnabled ? "开" : "关"}`} /></div></td>
+                    <td data-label="使用" className="data-number px-3 py-4 font-black">{row.usageCount}</td>
+                    <td data-label="成功 / 缓存 / 失败" className="px-3 py-4 font-bold text-ink-700">{row.successCount} / {row.cachedCount} / {row.failedCount}</td>
+                    <td data-label="模型调用" className="data-number px-3 py-4 font-bold">{row.providerCallCount}</td>
+                    <td data-label="Token" className="data-number px-3 py-4 font-bold">{formatTokens(row.totalTokens)}</td>
+                    <td data-label="最后使用" className="px-3 py-4 text-xs font-bold text-ink-600">{row.lastUsedAt ? formatDateTime(row.lastUsedAt) : "尚未使用"}</td>
+                    <td data-label="操作" className="px-5 py-4 text-right">
                       <Link className="btn btn-secondary px-3 py-2" href={studentDetailHref(basePath, row.student.id, rawParams)}>查看对话</Link>
                     </td>
                   </tr>

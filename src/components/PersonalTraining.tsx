@@ -13,6 +13,7 @@ import { IndividualOption, trainingHeaders, useIndividualPreview, type TrainingR
 import type { BulkLearningAssignmentConflict, BulkLearningAssignmentInvalidProblem, previewBulkAssignments } from "@/lib/learningAssignments";
 import { ObjectivePracticeBuilder } from "./ObjectivePracticeBuilder";
 import { FilterButton } from "./FilterChip";
+import styles from "./PersonalTraining.module.css";
 import { UiBadge } from "./UiBadge";
 import {
   archiveTime,
@@ -126,6 +127,7 @@ function TrainingBoard({
   const [page, setPage] = useState(1);
   const [changing, setChanging] = useState(false);
   const [swapMessage, setSwapMessage] = useState("");
+  const [replaced, setReplaced] = useState<string[]>([]);
   const [suggestionBatch, setBatch] = useState<{ scope: string; omit: string[] }>({ scope: "", omit: [] });
   const [recent, setRecent] = useState<{ scope: string; keys: string[] }>({ scope: "", keys: [] });
   const sheetRef = useRef<HTMLElement>(null);
@@ -179,6 +181,7 @@ function TrainingBoard({
       return;
     }
     setChanging(true);
+    setReplaced([]);
     busy("distribution");
     setSwapMessage("");
     try {
@@ -188,7 +191,10 @@ function TrainingBoard({
         ...rules.filters, size: Math.min(eligible.length, 10), omit: JSON.stringify(omit),
       }));
       const { count, selection: next } = swapPicks({ selection, locks: draft.locks }, type, result.suggested);
-      if (count) select(next);
+      if (count) {
+        setReplaced(next.filter((p, i) => pickKey(p) !== pickKey(selection[i])).map(pickKey));
+        select(next);
+      }
       setRecent({ scope: swapScope, keys: count ? omit : [] });
       setSwapMessage(count
         ? "已换 " + count + " 道" + (count < eligible.length ? "，其余题目已保留。每次最多换 10 道。" : "，已锁定的题保持原位。")
@@ -339,15 +345,16 @@ function TrainingBoard({
         {status}
         {data && (
           <>
-            <div className="grid min-w-0 gap-2 rounded-lg bg-steel/5 p-3 text-sm">
+            <div className="grid min-w-0 gap-2 rounded-lg bg-[var(--arena-info-bg)] p-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold">建议题目</h3>
                 {!!(data.suggested.length || omitted.length) && (
-                  <button className="inline-flex min-h-9 items-center gap-1 font-bold text-steel" onClick={changeSuggestions}>
+                  <button className="btn btn-secondary" onClick={changeSuggestions}>
                     <Shuffle size={14} />{!data.suggested.length || omitted.length >= 200 ? "重新浏览建议" : "换一组建议"}
                   </button>
                 )}
               </div>
+              <p className="text-xs leading-5 text-ink-600">更换建议只更新这里的候选，已选题单保持不变。</p>
               {problems && type === "programming" && (
                 <button
                   className="btn btn-secondary"
@@ -365,7 +372,7 @@ function TrainingBoard({
                 </p>
               )}
               {data.suggested.map((p) => (
-                <div key={pickKey(p)} className="break-words">
+                <div key={pickKey(p)} className={`rounded-md bg-white/70 px-3 py-2 [overflow-wrap:anywhere] ${omitted.length ? styles.replaced : ""}`}>
                   <span>{p.title}</span>
                   <span className="ml-2 text-xs text-steel">{p.reason}</span>
                   <LastDelivery item={p} />
@@ -454,10 +461,10 @@ function TrainingBoard({
                 "从推荐、题库或做题档案选题。题单按当前账号和学生自动保存在本机。")}
           </p>
           {!!selection.length && (
-            <div className="grid gap-1.5">
+            <div className="grid gap-1.5 rounded-lg bg-[var(--arena-accent-bg)] p-3">
               <div className="flex flex-wrap items-center gap-2">
-                <button className="btn btn-secondary" disabled={!eligible.length} onClick={swap}>
-                  <Shuffle size={15} />{changing ? "正在换题…" : "换一批"}
+                <button className="btn btn-secondary" disabled={!eligible.length || changing} aria-busy={changing} onClick={swap}>
+                  <Shuffle size={15} className={changing ? "ui-busy" : undefined} />{changing ? "正在换题…" : "换一批"}
                 </button>
                 <span className="text-xs font-semibold text-steel">已锁定 {draft.locks.length} 道</span>
                 <button className="ml-auto text-sm text-clay" onClick={() => clear(!clearing)}>{clearing ? "取消清空" : "清空题单"}</button>
@@ -469,10 +476,11 @@ function TrainingBoard({
           )}
           {selection.map((p, i) => (
             <div
-              className="flex min-w-0 flex-wrap items-center gap-2 border-t border-ink-950/10 pt-3 text-sm"
+              className={`flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-ink-950/10 p-3 text-sm ${swapMessage && replaced.includes(pickKey(p)) ? styles.replaced : ""}`}
               key={pickKey(p)}
             >
-              <div className="min-w-0 basis-full break-words sm:flex-1">
+              <div className="min-w-0 basis-full [overflow-wrap:anywhere] sm:flex-1">
+                {draft.locks.includes(pickKey(p)) && <UiBadge tone="info" className="mr-2">已锁定</UiBadge>}
                 <b>
                   {i + 1}. {p.title}
                 </b>
@@ -481,7 +489,7 @@ function TrainingBoard({
                 </p>
                 <LastDelivery item={p} />
               </div>
-              <div className="ml-auto flex">
+              <div className="ml-auto flex [&>button]:grid [&>button]:size-9 [&>button]:place-items-center [&>button]:rounded-md [&>button:enabled:hover]:bg-steel/10 [@media(pointer:coarse)]:[&>button]:size-11">
                 <button className="rounded-md p-2 text-steel aria-pressed:bg-steel/10 aria-pressed:ring-1 aria-pressed:ring-steel/30"
                   aria-pressed={draft.locks.includes(pickKey(p))} title={draft.locks.includes(pickKey(p)) ? "解锁" : "锁定，换题时保留"}
                   aria-label={(draft.locks.includes(pickKey(p)) ? "解锁 " : "锁定 ") + p.title}

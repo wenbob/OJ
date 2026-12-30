@@ -32,9 +32,12 @@ export async function StaffLearningPage({
     : "30d";
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <PageHeading kind="learning">教师学情看板</PageHeading>
-        <WindowTabs basePath={basePath} current={window} />
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-sm font-semibold text-ink-600">编程统计周期</span>
+          <WindowTabs basePath={basePath} current={window} />
+        </div>
       </div>
       <Suspense key={[role, user.id, window].join(":")} fallback={<LearningSkeleton />}>
         <Dashboard staffId={user.id} basePath={basePath} window={window} />

@@ -1,6 +1,7 @@
 "use client";
 
 import { UiBadge } from "@/components/UiBadge";
+import { FilterButton } from "@/components/FilterChip";
 import { LearningGroups, type GroupSelection } from "@/components/LearningGroups";
 import Link from "next/link";
 import { ArrowRight, Search, X } from "lucide-react";
@@ -90,10 +91,43 @@ export function StudentLearningDirectory({ basePath, rows, staffId, period }: Da
     return grouped;
   }, [filteredRows]);
 
+  const [currentInitial, setCurrentInitial] = useState<StudentDirectoryInitial>();
+  useEffect(() => {
+    const entries = STUDENT_DIRECTORY_INITIALS.filter(initial => groups.has(initial))
+      .map(initial => ({ initial, section: document.getElementById(directoryGroupId(initial)) }));
+    let frame = 0;
+    function updateIndex() {
+      frame = 0;
+      let current = entries[0]?.initial;
+      for (const { initial, section } of entries) {
+        if (!section || section.getBoundingClientRect().top > 102) break;
+        current = initial;
+      }
+      const focused = entries.find(({ section }) => {
+        if (!section || section !== document.activeElement) return false;
+        const { top, bottom } = section.getBoundingClientRect();
+        return top < window.innerHeight && bottom > 102;
+      });
+      setCurrentInitial(focused?.initial ?? current);
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(updateIndex);
+    }
+    schedule();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [groups]);
+
   function scrollToInitial(initial: StudentDirectoryInitial) {
     const target = document.getElementById(directoryGroupId(initial));
     if (!target) return;
     const reduceMotion = windowMatchMedia("(prefers-reduced-motion: reduce)");
+    setCurrentInitial(initial);
     target.scrollIntoView({
       behavior: reduceMotion ? "auto" : "smooth",
       block: "start",
@@ -114,14 +148,13 @@ export function StudentLearningDirectory({ basePath, rows, staffId, period }: Da
       <section className="surface min-w-0" aria-label="学生目录">
         <div className="flex min-w-0 flex-wrap items-center gap-3 border-b border-ink-950/10 px-4 py-3">
           <h2 className="text-lg font-black">学生目录</h2>
-          <select
-            className="rounded-lg border border-ink-950/15 bg-white px-2 py-2 text-sm font-bold text-steel"
-            aria-label="学生范围"
-            value={scope}
-            onChange={e => update({ ...state, scope: e.currentTarget.value as keyof typeof scopes })}
-          >
-            {Object.entries(scopes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
+          <div role="group" aria-label="学生范围" className="flex flex-wrap gap-1.5">
+            {(Object.keys(scopes) as Array<keyof typeof scopes>).map(value => (
+              <FilterButton key={value} active={scope === value} onClick={() => update({ ...state, scope: value })}>
+                {scopes[value]}
+              </FilterButton>
+            ))}
+          </div>
           <div className="relative min-w-0 flex-[1_1_14rem]">
             <Search
               aria-hidden="true"
@@ -155,7 +188,7 @@ export function StudentLearningDirectory({ basePath, rows, staffId, period }: Da
 
         <nav
           aria-label="按学生姓名首字母定位"
-          className="sticky top-0 z-20 flex gap-1 overflow-x-auto border-b border-ink-950/10 bg-[#f5efe2]/95 px-3 py-2 shadow-sm backdrop-blur-sm"
+          className="sticky top-0 z-20 flex gap-1 overflow-x-auto border-b border-ink-950/10 bg-[var(--arena-paper)] px-3 py-2 shadow-sm"
         >
           {STUDENT_DIRECTORY_INITIALS.map((initial) => {
             const available = groups.has(initial);
@@ -166,7 +199,8 @@ export function StudentLearningDirectory({ basePath, rows, staffId, period }: Da
                     ? `定位到 ${initial} 开头的学生`
                     : `${initial} 开头暂无学生`
                 }
-                className="grid h-10 min-w-8 flex-1 place-items-center border border-ink-950/10 bg-white text-xs font-black text-steel transition-colors hover:border-clay hover:text-clay focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clay disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-ink-300"
+                aria-current={available && initial === currentInitial ? "location" : undefined}
+                className={`grid h-10 min-w-8 flex-1 place-items-center rounded-md border text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:bg-stone-100 disabled:text-ink-300 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:min-w-11 ${available && initial === currentInitial ? "border-steel bg-steel text-white" : "border-ink-950/10 bg-white text-steel enabled:hover:border-clay enabled:hover:text-clay"}`}
                 disabled={!available}
                 key={initial}
                 onClick={() => scrollToInitial(initial)}
@@ -204,10 +238,11 @@ export function StudentLearningDirectory({ basePath, rows, staffId, period }: Da
                   key={initial}
                   tabIndex={-1}
                 >
-                  <div className="border-b border-ink-950/10 bg-ink-950/[0.035] px-5 py-2">
-                    <h3 className="data-number text-sm font-black tracking-[0.22em] text-clay">
+                  <div className={`flex items-center gap-3 border-b border-ink-950/10 px-5 py-2 ${initial === currentInitial ? "bg-[var(--arena-info-bg)]" : "bg-ink-950/[0.035]"}`}>
+                    <h3 className="data-number text-sm font-bold text-steel">
                       {initial}
                     </h3>
+                    <span className="text-xs text-ink-600">{groupRows.length} 名学生</span>
                   </div>
                   <div className="divide-y divide-ink-950/10">
                     {groupRows.map((row) => (
@@ -237,6 +272,7 @@ export function StudentLearningDirectory({ basePath, rows, staffId, period }: Da
                         </div>
                         <div>
                           <div className="flex flex-wrap gap-1.5">
+                            {row.needsAttention && <UiBadge tone="warning">需要关注</UiBadge>}
                             {!row.hasLearningData ? (
                               <Tag label="尚无编程学情" tone="muted" />
                             ) : row.issueLabels.length ? (
@@ -254,7 +290,7 @@ export function StudentLearningDirectory({ basePath, rows, staffId, period }: Da
                           </p>
                         </div>
                         <div className="flex items-center justify-between gap-4 md:justify-end">
-                          <span className="text-xs font-bold text-ink-600">
+                          <span className={`text-xs font-bold tabular-nums ${row.assignmentCompletedCount < row.assignmentProblemCount ? "text-clay" : "text-ink-600"}`}>
                             专项 {row.assignmentCompletedCount}/
                             {row.assignmentProblemCount}
                           </span>

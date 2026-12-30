@@ -24,6 +24,7 @@ export function LearningInsightPanel({
   const [error, setError] = useState("");
 
   async function generate(force: boolean) {
+    if (pending) return;
     setPending(true);
     setError("");
     try {
@@ -33,12 +34,13 @@ export function LearningInsightPanel({
         body: JSON.stringify({ force, studentId, window }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "AI 摘要生成失败");
-      setSummary(data.aiSummary ?? "");
+      if (!response.ok) return setError(data?.error || "AI 摘要生成失败。");
+      if (typeof data?.aiSummary !== "string" || !data.aiSummary.trim()) throw new Error();
+      setSummary(data.aiSummary);
       setGeneratedAt(data.generatedAt ?? null);
       setStale(false);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "AI 摘要生成失败");
+    } catch {
+      setError("未能读取 AI 摘要，请稍后重试。");
     } finally {
       setPending(false);
     }
@@ -56,10 +58,11 @@ export function LearningInsightPanel({
         <button
           className="btn btn-secondary"
           disabled={pending}
+          aria-busy={pending}
           onClick={() => generate(Boolean(summary))}
           type="button"
         >
-          {summary ? <RefreshCw size={16} /> : <Sparkles size={16} />}
+          {pending || summary ? <RefreshCw className={pending ? "ui-busy" : undefined} size={16} /> : <Sparkles size={16} />}
           {pending ? "正在整理" : summary ? "重新生成" : "生成摘要"}
         </button>
       </div>

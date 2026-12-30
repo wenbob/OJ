@@ -130,7 +130,7 @@ async function StudentDetail({ detail, staffId, role, studentId, window }: {
           <p className="mt-2 text-sm font-semibold text-ink-600">该学生还没有编程题提交。选择题与判断题请查看做题档案。</p>
         </section>
       ) : (
-        <div className="mt-4 grid gap-4 xl:grid-cols-2">
+        <div className="mt-4 grid min-w-0 gap-4 xl:grid-cols-2" role="group" aria-label="规则诊断">
           <section className="surface overflow-hidden">
             <SectionTitle title="持续卡题" />
             {detail.analytics.stuckProblems.length ? (
@@ -161,7 +161,7 @@ async function StudentDetail({ detail, staffId, role, studentId, window }: {
         </div>
       )}
 
-      <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
+      <div className="mt-4 grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)]">
         <LearningInsightPanel
           key={`${studentId}-${window}-${snapshot?.inputHash ?? "empty"}-${initialStale}`}
           initialGeneratedAt={snapshot?.generatedAt.toISOString() ?? null}
@@ -178,9 +178,11 @@ async function StudentDetail({ detail, staffId, role, studentId, window }: {
             </span>
             <div>
               <h2 className="mt-1 text-xl font-black">推荐练习题</h2>
-              <p className="mt-1 text-xs font-bold text-ink-600">
-                在薄弱分类中，优先推荐该生没收到或收到次数较少的题。次数相同时，先选上次下发更早的题。统计包含该生所有保留的专项，包括已归档任务。
-              </p>
+              <p className="mt-1 text-sm text-ink-600">优先推荐薄弱分类中未发过或下发较少的题。</p>
+              <details className="mt-1 text-xs leading-5 text-ink-600">
+                <summary className="cursor-pointer py-2 font-semibold text-steel">查看推荐依据</summary>
+                下发次数相同时，优先选更早下发的题。统计包含该生所有保留的专项和已归档任务。
+              </details>
             </div>
           </div>
           {detail.recommendations.problems.length ? (
@@ -189,7 +191,7 @@ async function StudentDetail({ detail, staffId, role, studentId, window }: {
                 <li className="flex items-center gap-3 p-4" key={problem.id}>
                   <span className="data-number grid h-8 w-8 flex-none place-items-center bg-ink-950 text-sm font-black text-linen">{index + 1}</span>
                   <span className="min-w-0 flex-1">
-                    <b className="block truncate text-sm text-ink-950">{problem.title}</b>
+                    <b className="block text-sm text-ink-950 [overflow-wrap:anywhere]">{problem.title}</b>
                     <span className="mt-1 block text-[11px] font-bold text-ink-600">
                       {problem.category} · {problem.reason === "pending" ? "待攻克错题" : "从未尝试"} · 专项已发 {detail.assignmentCounts[problem.id] ?? 0} 次
                     </span>
