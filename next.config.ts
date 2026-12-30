@@ -25,6 +25,8 @@ const constrainedBuildWorkers =
 const distDir = process.env.NEXT_DIST_DIR === ".next-e2e" ? ".next-e2e" : ".next";
 
 const nextConfig: NextConfig = {
+  // Keep the bottom action bar clear in the local review server.
+  ...(process.env.OJ_UI_REVIEW === "1" ? { devIndicators: false as const } : {}),
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   distDir,
   experimental: constrainedBuildWorkers
