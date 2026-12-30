@@ -23,7 +23,7 @@
 
 ## v2026.12.28 三端界面更新
 
-本节说明首页、题库和考试列表的现行交互。前文的发布记录对应当时的版本。
+本节记录 2026 年 12 月 28 日的交互。新版导航、做题分栏和考试操作见[三端界面实现与验收](ui-upgrade-proposal/implementation.md)。
 
 - 三端首页、日常题库、考试列表、两类提交列表和天梯榜共用 [InitialContent](../src/components/InitialContent.tsx)。浏览器首次打开且等待超过 140 毫秒时，内容区出现轻量占位。站内跳转保留当前页，等待超过 100 毫秒后在点击的链接下显示进度线。正式考试答题页保留锁定布局。
 - [CollectionHeading](../src/components/CollectionHeading.tsx) 统一列表标题、总数和视图切换。[ProblemLibraryHeader](../src/components/ProblemLibraryHeader.tsx) 复用题库筛选。可用宽度不足 665 像素时，每题分行展示，题目链接与后台提交记录链接独立。分类过多时只滚动分类区。
@@ -35,10 +35,11 @@
 
 | 用途 | 源码入口 | 约定 |
 | --- | --- | --- |
+| 异步操作 | [ActionButton 与 ActionStatus](../src/components/ActionButton.tsx) | 两种文案共同预留宽度，等待时禁用按钮。调用方负责请求、互斥、错误恢复和重试策略 |
 | 三端日常题库 | [ProblemListTable](../src/components/ProblemListTable.tsx) | 页面传入题目、统计、通过状态和角色路径；宽表格在容器内滚动 |
 | 题目主体链接 | [ProblemEntryLink](../src/components/ProblemEntryLink.tsx)、[NavigationLink](../src/components/NavigationLink.tsx) | 有独立控件的行或卡片使用展开链接；只有单一入口的专项条目使用原生整块链接 |
 | 分类与周期筛选 | [FilterChip](../src/components/FilterChip.tsx) | URL 跳转用 `FilterLink` / `aria-current`；页面内筛选用 `FilterButton` / `aria-pressed` |
-| 标题和图标 | [PageHeading](../src/components/PageHeading.tsx)、[UiIcon](../src/components/UiIcon.tsx) | 普通标题 24px、主视觉 32px、区块 20px、题目段落 18px，字重 700；图标按语义选择 |
+| 标题和图标 | [PageHeading](../src/components/PageHeading.tsx)、[UiIcon](../src/components/UiIcon.tsx) | 默认页标题 24px、主视觉 32px、区块 20px、题目段落 18px。视口不超过 639px 时页标题与主视觉为 20px 和 24px。列表容器不超过 640px 时列表标题为 21px |
 | 标签 | [UiBadge](../src/components/UiBadge.tsx) | 原文字与状态含义保留，按语义选颜色，圆角 6px |
 | 题目段落和样例 | [ProblemContentSection](../src/components/ProblemContentSection.tsx)、[ProblemSamples](../src/components/ProblemSamples.tsx) | 复用题面渲染与样例复制，按页面标题层级传入 h2 或 h3 |
 | 样例输出对比（2026-10-07 新增） | [OutputComparison](../src/components/OutputComparison.tsx)、[outputDiff](../src/lib/outputDiff.ts) | 标准输出保持原样，程序输出差异标红；保留原始文本复制和评测允许的空白规则 |

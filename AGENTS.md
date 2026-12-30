@@ -8,7 +8,7 @@ Next.js App Router + Prisma + SQLite 的 C++ 在线 OJ。生产目录 `/www/oj`�
 |---|---|
 | 架构、数据模型、API、开发命令 | [README](README.md) |
 | 生产发布、回滚、证书、故障排查 | [部署手册](docs/deploy.md) |
-| 三端操作与专题 | [文档导航](docs/README.md) |
+| 三端操作与专题 | [文档导航](docs/README.md) · [界面验收](docs/ui-upgrade-proposal/implementation.md) |
 | 历史发布与事故证据 | `docs/ops-review-*.md` |
 
 ## 生产与数据红线
@@ -36,7 +36,7 @@ Next.js App Router + Prisma + SQLite 的 C++ 在线 OJ。生产目录 `/www/oj`�
 - 队列满、排队超时和 Docker/编译器基础设施故障返回带 `Retry-After` 的可重试 `503`；不得把基础设施故障保存为学生 Compile Error。
 - `src/components/CodeEditor.tsx` 统一管理 Monaco。自动建议、单词建议、Tab 补全、参数提示和内联建议默认关闭；字号设置也只在此实现。
 - 编程及客观题草稿、客观题刷新结果必须按真实登录账号、角色、题型和题目隔离；草稿账号不能复用 AI 参数。日常与专项共用同题草稿，正式考试和后台考试练习分别按考试隔离。旧无账号草稿不自动读取、迁移或删除；格式、生命周期及验证见 [草稿与题库筛选说明](docs/drafts-and-library-2026-10-11.md)。
-- 首次 AC 动效仅限练习草稿、`firstAccepted` 为真且未启用减少动态效果。实现集中在 `ProblemSubmitForm.tsx` 与透明图 `public/ac-success.png`：模块级预加载并等待 `decode()`，遮罩 portal 到 `document.body`，失败/限时超时退回文字；图片必须直取 `/ac-success.png`，保留 `unoptimized`，禁止进入 `/_next/image`。
+- 首次 AC 动效仅限练习草稿、`firstAccepted` 为真且未启用减少动态效果。`acSuccessImage.ts` 预加载并等待 `decode()`，`ProblemSubmitForm.tsx` 的遮罩 portal 到 `document.body`，失败/限时超时退回文字；图片必须直取 `/ac-success.png`，保留 `unoptimized`，禁止进入 `/_next/image`。
 
 ## 账号与后台权限
 
@@ -81,8 +81,10 @@ Next.js App Router + Prisma + SQLite 的 C++ 在线 OJ。生产目录 `/www/oj`�
 ## 共享界面约束
 
 - 三端共用模块统一界面、交互和服务端逻辑。逐入口跨角色回归，保留权限、数据隔离和正式考试规则。编程 AI 三按钮覆盖学生日常与专项、老师和管理员日常刷题与考试练习。
-- 三端常规页面复用 `PageHeading`、`UiIcon`、`FilterLink` / `FilterButton`、`UiBadge`、`ProblemContentSection` 和 `AcademyEmptyState`；日常题库共用 `ProblemListTable`。展示组件不接管角色鉴权、查询或统计，组件入口与尺寸规范见 [三端 UI 统一说明](docs/ui-unification-2026-10-02.md)。
-- 编程反馈三端共用 `ProgrammingFeedback`、`OutputComparison` 与 `ProgrammingSubmissionResult`：公开样例对比保持标准输出原样，只标红程序输出的差异，复制保留原文；提交卡片显示“通过了 / 未通过”及简短原因。详细信息沿用原提交详情与服务端权限，客观题逐题反馈保持独立；行为与验证见 [编程反馈说明](docs/programming-feedback-2026-10-07.md)。
+- 三端复用 `PageHeading`、`UiIcon`、`FilterLink` / `FilterButton`、`UiBadge`、`ProblemContentSection`、`AcademyEmptyState` 和日常 `ProblemListTable`。展示组件不接管鉴权、查询或统计。
+- `ActionButton` 只负责展示和禁用。调用方管理请求互斥、失败恢复和重试。`OJ_UI_REVIEW=1` 仅供本地隐藏开发角标。
+- 样例匹配用蓝色烧杯，正式通过用绿色。评测繁忙与回执不确定不可显示为判题失败。
+- 三端共用 `ProgrammingFeedback`、`OutputComparison` 与 `ProgrammingSubmissionResult`。标准输出保持原样，只标红程序输出的差异，复制保留原文。提交卡片显示“通过了 / 未通过”与简短原因，详情沿用服务端权限。客观题逐题反馈独立。
 - 日常题库、错题本、专项题单和后台考试练习的题目主体使用原生链接扩大点击区域，保留 Enter、Ctrl 点击、新标签页与角色/复盘/任务上下文；有独立控件时使用 `ProblemEntryLink` 与 `.problem-entry`，禁止嵌套链接或用整行 `onClick` 劫持提交记录、复选、拖拽、编辑等操作。
 - 题目未通过悬浮采用淡钢蓝，通过采用淡绿色，当前选中状态单独表达；保留键盘焦点、触屏可用入口和减少动态效果支持。宽表格仅在自己的容器内滚动，长标题不得撑宽页面。
 - 浏览器标题/图标仅由 `BrowserIdentity.tsx` 同步系统设置；图标须为服务端校验、≤256KB 的 PNG/ICO Data URL。

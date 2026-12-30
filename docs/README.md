@@ -10,7 +10,8 @@
 | 老师组卷、学情、作业与反馈 | [老师端使用说明](teacher-guide.md) |
 | 管理题库、账号、奖励设置、公告与反馈 | [管理员手册](admin-guide.md) |
 | 了解反馈权限、接口、截图和迁移 | [问题反馈功能说明](feedback.md) |
-| 维护三端共用样式、题目入口与截图 | [三端 UI 统一说明](ui-unification-2026-10-02.md) |
+| 验收三端导航、做题区、按钮和动效 | [已发布实现](ui-upgrade-proposal/implementation.md) · [72 个页面](ui-upgrade-proposal/route-checklist.md) |
+| 维护共用组件和题目入口 | [组件约定与历史截图](ui-unification-2026-10-02.md) |
 | 维护样例差异标红与精简编程提交结果 | [编程反馈说明与验证](programming-feedback-2026-10-07.md) |
 | 维护账号草稿隔离与学生题库搜索筛选 | [草稿与题库说明](drafts-and-library-2026-10-11.md) |
 | 维护老师与管理员题库搜索、筛选和题序保护 | [后台题库筛选说明](staff-library-2026-10-11.md) |

@@ -572,6 +572,8 @@ grep -n 'unoptimized' /www/oj/src/components/ProblemSubmitForm.tsx
 
 ### 11.1 在本地构建和审计
 
+界面发布先按[三端验收清单](ui-upgrade-proposal/route-checklist.md)在隔离环境复核。`OJ_UI_REVIEW=1` 仅用于本地开发时隐藏 Next.js 角标。生产环境和 Linux 构建保持未设置。
+
 记录待发布的提交、依赖变化和迁移范围，先完成[本地检查](../AGENTS.md#本地质量检查)。经授权发布工作区快照时，另记文件范围和包的 SHA-256。GitHub、Gitee 等仓库只作为源码来源，禁止在生产目录直接 `git pull` 后安装或构建。
 
 使用与 Ubuntu 兼容的 Linux 或 Docker 环境，限制构建内存和并行度。先安装 OpenSSL 3（如 `node:22-bookworm-slim` 中的 `openssl`），再执行下列命令。`--include=dev` 保证生产模式下仍安装 TypeScript、Tailwind 等构建依赖。禁止上传 Windows 构建产物。
@@ -686,6 +688,7 @@ pm2 restart oj --update-env
 
 - 服务启动预留至少 60 秒的重试窗口。按第 5 节连续验证直连和公网 `/api/health`，同时要求 HTTP 200、`ok=true`、`database="ok"`。核对 PM2 状态、`127.0.0.1:3000` 监听和日志。`npm run start` 会检查并加载环境，禁止裸跑 `server.js`。
 - 复核 HTTPS 跳转、登录页引用的真实 CSS/JS、Monaco、gzip 和 immutable 缓存，动态页与 RSC 不共享缓存。HTML 正常而静态资源 403 时核对目录权限，404 时核对 standalone 内的静态副本。
+- 在公网浏览器确认登录页命中新构建，检查真实 CSS 和 JS、窄屏横向溢出、按钮焦点和减少动态效果。三端登录、正式考试和写入操作用隔离账号与测试库复核，避免影响真实学生会话。
 - `/ac-success.png` 必须直取，不能进入 `/_next/image`。在隔离测试环境验证练习首次通过、重复通过、减少动态效果和图片失败回退。三端 AI 核对见第 2 节，正式考试权限另测。
 - 确认迁移、业务行、Judge 和服务均正常再恢复写入。发布记录单独保存提交、包摘要、备份路径、回滚目录和验收结果。仅在用户要求时同步 GitHub，并分别回读授权远端的分支及标签。
 

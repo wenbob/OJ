@@ -1,10 +1,14 @@
-# 竞技学院 2.0 · 实现与验收
+# 竞技学院 2.0 · v2026.12.30 已发布实现与验收
 
-本轮以版本库的 `8a37a6f` 为起点，开发分支为 `codex/arena-ui-20261230`。登录、学生、教师和管理员沿用原有 URL。全部改动保留在本地，评测服务、权限接口、数据库结构、生产部署和正式用户数据均未改动。
+**2026 年 12 月 30 日，三端界面升级随 `v2026.12.30` 上线，发布提交为 `40046b5`。** 从 `8a37a6f` 到 `44d0dcb` 完成 A～E 阶段的应用改动，`40046b5` 收录提案与验收文档。登录、学生、教师和管理员沿用原有 URL，评测、权限与数据库结构保持不变。
 
-[72 个入口的逐项验收标准](./route-checklist.md) · [交互与配色规范](./DESIGN.md) · [初版设计提案](./README.md)
+[版本说明](../../CHANGELOG.md) · [72 个入口的逐项验收标准](./route-checklist.md) · [交互与配色规范](./DESIGN.md) · [初版设计提案](./README.md)
+
+下文区分了可复查的操作步骤、实际实现和发布前的本地测试结果。[离线原型](./preview.html) 仅演示五个场景，使用预设数据和模拟回执。操作指南见[学生端](../student-guide.md)、[教师端](../teacher-guide.md)和[管理员端](../admin-guide.md)。
 
 ## 建议验收顺序
+
+以下步骤使用隔离测试环境和演示账号，尤其是开考、交卷、改权限、发公告和提交反馈等会写入数据的操作。
 
 | 阶段 | 实际操作 | 应当看见的结果 |
 | --- | --- | --- |
@@ -22,6 +26,8 @@
 
 ## 代码入口
 
+表中省略路径的组件与样式文件均在 `src/components/` 下。后台目录均相对 `src/app/admin/`。
+
 | 范围 | 主要文件 |
 | --- | --- |
 | 颜色、按钮、焦点、等待、减动 | `src/app/globals.css`、`tailwind.config.ts`、`src/components/ActionButton.tsx` |
@@ -29,8 +35,8 @@
 | 题面和代码 | `ProblemWorkspace.tsx`、`ProblemRunPanel.tsx`、`CodeEditor.tsx`、`ProgrammingFeedback.tsx`、`ProblemSubmitForm.tsx` |
 | 助手、冷却和答题卡 | `ProblemAiAssist.tsx`、`StaffObjectiveAiExplanation.tsx`、`useAiCooldown.ts`、`useJudgeCooldown.ts`、`ObjectiveAnswerCard.module.css` |
 | 学习和成长 | `StudentToday.tsx`、`StudentTaskPanel.tsx`、`ProblemLibraryFilters.tsx`、`ProblemListTable.tsx`、`LearningWorkspace.tsx`、`RewardsPanel.tsx` |
-| 后台 | `src/app/admin/_components/`、`users/`、`problems/`、`exams/`、`learning/`、`assignments/`、`ai-usage/`、`settings/`、`leaderboard/settings/`。共用页面由对应路由传入角色。 |
-| 考试和消息 | `ExamAnswerSession.tsx`、`ExamCountdown.tsx`、`ExamSubmitButton.tsx`、`StartExamButton.tsx`、`AnnouncementsPage.tsx`、`AnnouncementNotifier.tsx`、`feedback/` |
+| 后台 | `_components/`、`users/`、`problems/`、`exams/`、`learning/`、`assignments/`、`ai-usage/`、`settings/`、`leaderboard/settings/`。共用页面由对应路由传入角色。 |
+| 考试和消息 | `ExamAnswerSession.tsx`、`ExamCountdown.tsx`、`ExamSubmitButton.tsx`、`StartExamButton.tsx`、`AnnouncementsPage.tsx`、`AnnouncementNotifier.tsx`、`src/components/feedback/` |
 
 ## 实施选择
 
@@ -40,9 +46,9 @@
 - 管理页只在收到明确结果后更新成功状态。网络中断时需要核对记录的操作给出提示。没有承诺所有旧写接口均支持自动重试。
 - 奖励按现有分页范围分组，跨页进行中的挑战保留入口。作答时自测与正式提交分别管理等待状态。服务异常不会显示为学生判断错误。
 
-## 验证记录
+## 发布前本地验证记录
 
-2026 年 12 月 30 日在 Windows 本地运行，使用隔离的 SQLite 数据库、合成账号和 Chrome。测试结果按检查范围记录。
+2026 年 12 月 30 日在 Windows 本地运行，使用隔离的 SQLite 数据库、合成账号和 Chrome。下表记录发布前各轮测试，覆盖范围限于表中列出的环境与场景。
 
 | 检查 | 结果 |
 | --- | --- |
@@ -52,12 +58,12 @@
 | 真实 Docker | 本机使用独立测试账号运行 A + B。首次高负载试运行超时，复测两组公开样例均匹配。错误、正确代码分别返回 Wrong Answer 和 Accepted，两次学生回执各 4 个测试点均未返回测试数据内容。 |
 | 单元与集成测试 | 并发执行期间两组测试发生超时和临时 SQLite 文件锁。以 `npm run test -- --maxWorkers=2` 重跑全部 149 个文件，885 项通过。 |
 | 浏览器端到端 | 95 个不同用例均有通过记录。首轮 89 项有两项失败，涉及跨账号确认和编程考试跳转。测试改为等预览确认可用后再切换账号，停止热更新后定向复测通过。新增的 6 项覆盖登录与开考异常、后台确认、权限、冲突和组卷。两项新用例缩小提示区的定位范围后复测通过。此数为合并各轮结果去重统计。 |
-| 工程质量 | `tsc --noEmit`、`npm run lint`、`npm run build` 及差异空白检查通过。Windows 本机构建验证不能作为生产 Linux 发布包。 |
-| 回退 | 在独立 Git 索引内按倒序反向应用每个提交，并逐次比较父提交的文件树，最后与 `8a37a6f` 一致。未切换线上版本或还原数据库。 |
+| 工程质量 | `tsc --noEmit`、`npm run lint`、`npm run build` 及差异空白检查通过。该构建仅用于 Windows 本地验证。 |
+| 代码回退演练 | 在独立 Git 索引内按倒序反向应用每个阶段的提交，并逐次比较父提交的文件树，最后与 `8a37a6f` 一致。演练仅核对源码文件树。 |
 
-### 本地代码节点
+### 应用提交
 
-| 阶段 | 本地提交 | 范围 |
+| 阶段 | Git 提交 | 范围 |
 | --- | --- | --- |
 | A | `7503d6e` | 共用控件、导航、登录和基础动效 |
 | B | `59db0a1` | 编程工作区、AI 辅助、客观答题、评测反馈和详情 |
@@ -65,6 +71,12 @@
 | D | `5b6aef8` | 教学工作台、学情作业、后台管理 |
 | E | `0f57008`、`44d0dcb` | 本地验收控件遮挡处理、正式考试、公告和反馈 |
 
-### 验证边界
+### 本地验证边界
 
-AI 交互按测试用例中的受控回复检查。未连接真实模型，未评估真实回答质量和计费。手机尺寸、触摸和减动来自浏览器模拟。没有进行实体手机输入法、屏幕阅读器人工验收、全站无障碍认证或逐路由生产脚本体积／低端设备性能对比。正式发布仍需单独按项目发布文档检查。
+AI 交互按测试用例中的受控回复检查。未连接真实模型，未评估真实回答质量和计费。手机尺寸、触摸和减动来自浏览器模拟。未进行实体手机输入法、屏幕阅读器人工验收、全站无障碍认证或逐路由生产脚本体积／低端设备性能对比。初版提案中建议的师生体验调查也不在上述结果内。
+
+## 上线核验
+
+2026 年 12 月 30 日使用独立 Linux 构建发布。隔离测试库验证了发布包中的三端登录、首页、学生做题和后台用户列表。两个版本沿用相同的依赖、数据库结构和 31 项迁移。切换前后核对了数据库完整性、外键和 43 张业务表的数据。
+
+公网登录页在 1366、390 和 320 像素宽度下均未横向溢出。核对了减少动态效果、静态资源、编辑器文件、受保护入口的登录跳转及 Docker 评测。首次通过图片一次公网下载超过 16 秒，复测文件校验一致。弱网验收时还需检查[文字回退](../programming-feedback-2026-10-07.md)。线上验证未使用真实师生账号。
