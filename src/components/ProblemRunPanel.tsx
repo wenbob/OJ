@@ -1,10 +1,10 @@
 "use client";
 
 import { Eraser, LoaderCircle, Play } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { DisplaySample } from "@/lib/problemSamples";
 import { WorkspaceActions, WorkspaceResults } from "./ProblemWorkspace";
-import { ProgrammingFeedback, type SubmissionFeedback, type Trial } from "./ProgrammingFeedback";
+import { isRunResult, ProgrammingFeedback, type RequestFailure, type SubmissionFeedback, type Trial } from "./ProgrammingFeedback";
 import { useJudgeCooldown } from "./useJudgeCooldown";
 
 type RunMode = "samples" | "custom";
@@ -39,6 +39,7 @@ export function ProblemRunPanel({
   const [mode, setMode] = useState<RunMode>("samples");
   const [customInput, setCustomInput] = useState("");
   const [trial, setTrial] = useState<Trial | null>(null);
+  const runLock = useRef(false);
   const cooldown = useJudgeCooldown();
   const pending = trial?.state === "pending";
   const runDisabled = pending || submitPending || disabled || cooldown.seconds > 0;
@@ -51,15 +52,16 @@ export function ProblemRunPanel({
   }
 
   async function runCode() {
-    if (runDisabled) return;
+    if (runDisabled || runLock.current) return;
     const request = {
       submitAttempt, code, input: mode === "custom" ? customInput : undefined,
       sequence: (trial?.sequence ?? 0) + 1,
     };
-    const fail = (error: string) => setTrial({ ...request, state: "error", error });
+    const fail = (error: string, failure?: RequestFailure) => setTrial({ ...request, state: "error", error, failure });
     if (!code.trim()) return fail("请先编写代码");
     if (mode === "samples" && sampleCount === 0) return fail("该题暂无公开样例，请使用自定义输入");
 
+    runLock.current = true;
     setTrial({ ...request, state: "pending" });
     try {
       const response = await fetch(`/api/problems/${problemId}/run`, {
@@ -70,13 +72,17 @@ export function ProblemRunPanel({
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         cooldown.start(data?.retryAfterSeconds ?? response.headers.get("Retry-After"));
-        return fail(data?.error || "试运行失败，请稍后再试");
+        const error = typeof data?.error === "string" && data.error.trim() ? data.error : "试运行失败，请稍后再试";
+        return fail(error, response.status === 429 || response.status === 503
+          ? "busy" : response.status >= 500 ? "unknown" : undefined);
       }
       cooldown.start(data?.cooldownSeconds);
-      if (!data?.run || !Array.isArray(data.run.cases)) return fail("未收到完整的自测结果，请稍后再试");
+      if (!isRunResult(data?.run)) return fail("未收到完整的自测结果，请稍后再试", "unknown");
       setTrial({ ...request, state: "done", result: data.run });
     } catch {
-      fail("无法连接试运行服务，请稍后再试");
+      fail("无法连接试运行服务，请稍后再试", "unknown");
+    } finally {
+      runLock.current = false;
     }
   }
 
@@ -133,7 +139,7 @@ export function ProblemRunPanel({
       <WorkspaceActions>
         <button className="btn btn-secondary" aria-busy={pending}
           disabled={runDisabled || (mode === "samples" && !sampleCount)} onClick={runCode} type="button">
-          {pending ? <LoaderCircle aria-hidden className="ws-busy" size={16} /> : <Play aria-hidden size={16} />}
+          {pending ? <LoaderCircle aria-hidden className="ui-busy" size={16} /> : <Play aria-hidden size={16} />}
           {pending ? "自测中" : cooldown.seconds > 0 ? `${cooldown.seconds} 秒后可自测`
             : mode === "samples" ? "在线自测" : "运行自定义输入"}
         </button>

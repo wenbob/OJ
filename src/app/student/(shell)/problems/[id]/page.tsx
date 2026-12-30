@@ -182,6 +182,7 @@ export default async function StudentProblemDetailPage({
         requestPath={`/api/problems/${problem.id}/objective-explanation`}
       >
       <ProblemWorkspace accountId={user.id} role={user.role} problemId={problem.id}
+        defaultSplit={problemType === "programming" ? 46 : 55}
         assistant={practiceAI ? { title: problem.title, returnTo } : undefined}>
         <article className="surface min-w-0 p-5 md:p-6">
           <div className="flex flex-wrap items-center gap-3">

@@ -124,5 +124,27 @@ for (const role of roles) {
     await expect(page).toHaveURL(new RegExp(`/${role}/submissions/${response.id}$`));
     await expect(page.getByRole("heading", { name: "提交详情", exact: true })).toBeVisible();
     await expect(page.getByText("COMPILER_DETAIL_E2E", { exact: true })).toBeVisible();
+    if (role === "student") {
+      await page.setViewportSize({ width: 320, height: 740 });
+      await page.goto("/student/submissions?problemId=101&pageSize=1");
+      const table = page.getByRole("table", { name: "本人日常刷题提交记录" });
+      await expect(table.locator("tbody tr")).toHaveCount(1);
+      await expect(page.getByRole("navigation", { name: "列表分页" })).toContainText(`共 ${submissionStatuses.length} 条`);
+      const record = table.getByRole("link", { name: "查看详情", exact: true });
+      const first = await record.getAttribute("href");
+      await expect(table.getByRole("link", { name: "继续修改", exact: true })).toHaveAttribute(
+        "href", `/student/problems/101?fromSubmission=${first?.split("/").at(-1)}`,
+      );
+      await expect(table.getByRole("button", { name: "复制代码", exact: true })).toBeEnabled();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.getByRole("link", { name: "下一页", exact: true }).click();
+      await expect(page).toHaveURL(/problemId=101&page=2&pageSize=1$/);
+      await expect(record).not.toHaveAttribute("href", first!);
+      await page.goto("/student/submissions?problemId=104&pageSize=1");
+      await expect(table).toContainText("本题没有日常提交记录");
+      await page.getByRole("link", { name: "清空题目筛选", exact: true }).click();
+      await expect(page).toHaveURL(/\/student\/submissions\?pageSize=1$/);
+      await expect(record).toHaveAttribute("href", first!);
+    }
   });
 }

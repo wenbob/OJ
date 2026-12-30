@@ -7,6 +7,7 @@ import {
   CircleHelp,
   Eraser,
   Lightbulb,
+  LoaderCircle,
   ScanSearch,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -57,7 +58,7 @@ export function ProblemAiAssist({
 }) {
   const practice = title !== undefined;
   const storageKey = createAiChatStorageKey({ examId, problemId, studentId });
-  const { startCooldown, remainingSeconds } = useAiCooldown(practice ? studentId : undefined, audience);
+  const { startCooldown, remainingSeconds, hasCooldown } = useAiCooldown(practice ? studentId : undefined, audience);
   // Keep version stamps in memory only. Never put draft text or a code hash into chat storage.
   const [draft, setDraft] = useState({ code, version: 0 });
   if (draft.code !== code) setDraft({ code, version: draft.version + 1 });
@@ -76,7 +77,9 @@ export function ProblemAiAssist({
   const [loadedStorageKey, setLoadedStorageKey] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
+  const [pendingMode, setPendingMode] = useState<AiAssistMode | null>(null);
+  const requestInFlight = useRef(false);
+  const pending = pendingMode !== null;
   const [pendingPrompt, setPendingPrompt] = useState("");
   const [streamingAdvice, setStreamingAdvice] = useState("");
   const [streamStatus, setStreamStatus] = useState("");
@@ -153,7 +156,7 @@ export function ProblemAiAssist({
   }, [messages, pending, streamingAdvice, streamStatus]);
 
   async function ask(mode: AiAssistMode) {
-    if (disabled) return;
+    if (disabled || requestInFlight.current) return;
     const userText = mode === "question" ? question.trim() : AI_CHAT_QUICK_PROMPTS[mode];
     if (!userText) {
       setError("请先写下你对这道题的疑问。");
@@ -162,7 +165,8 @@ export function ProblemAiAssist({
 
     reading.current.follow = true;
     setError("");
-    setPending(true);
+    requestInFlight.current = true;
+    setPendingMode(mode);
     setPendingPrompt(userText);
     setStreamingAdvice("");
     setStreamStatus("AI 已收到问题，正在准备思考……");
@@ -336,7 +340,8 @@ export function ProblemAiAssist({
       if (practice) setRetry(attempt);
       setError(practice ? "网络连接中断，再点一次刚才的按钮可恢复回复。" : "网络异常，请稍后再试。");
     } finally {
-      setPending(false);
+      requestInFlight.current = false;
+      setPendingMode(null);
       setPendingPrompt("");
       setStreamingAdvice("");
       setStreamStatus("");
@@ -363,6 +368,14 @@ export function ProblemAiAssist({
       try { window.localStorage.removeItem(storageKey); } catch { /* Memory-only chat. */ }
     }
   }
+
+  // Announce the start and end of a wait, never individual seconds or keystrokes.
+  const cooldownNotice = (
+    <span className="sr-only" role="status">
+      {remainingSeconds > 0 ? "提问冷却中，请稍候。" : hasCooldown ? "现在可以继续提问。" : ""}
+    </span>
+  );
+  const spinner = <LoaderCircle aria-hidden className="ui-busy" size={17} />;
 
   if (practice) {
     return (
@@ -407,9 +420,12 @@ export function ProblemAiAssist({
         <div className="ai-desk-controls">
           {error && <p role="alert">{error}</p>}
           <div className="ai-desk-actions" role="group" aria-label="AI 辅助功能">
-            <button type="button" disabled={disabled} onClick={() => ask("overview")}><BookOpen />理解题目</button>
-            <button type="button" disabled={disabled} onClick={() => ask("next_step")}><Lightbulb />下一步提示</button>
-            <button type="button" disabled={disabled} onClick={() => ask("code_review")}><ScanSearch />检查当前代码</button>
+            <button type="button" disabled={disabled} aria-busy={pendingMode === "overview"} onClick={() => ask("overview")}>
+              {pendingMode === "overview" ? spinner : <BookOpen aria-hidden />}理解题目</button>
+            <button type="button" disabled={disabled} aria-busy={pendingMode === "next_step"} onClick={() => ask("next_step")}>
+              {pendingMode === "next_step" ? spinner : <Lightbulb aria-hidden />}下一步提示</button>
+            <button type="button" disabled={disabled} aria-busy={pendingMode === "code_review"} onClick={() => ask("code_review")}>
+              {pendingMode === "code_review" ? spinner : <ScanSearch aria-hidden />}检查当前代码</button>
           </div>
           <div className="ai-desk-input">
             <textarea aria-label="向 AI 询问当前题目" rows={2} disabled={pending}
@@ -423,9 +439,12 @@ export function ProblemAiAssist({
               }}
             />
             <button type="button" onClick={() => ask("question")} disabled={disabled || !question.trim()}
-              aria-label="发送当前题目的问题"><ArrowUp size={21} /></button>
+              aria-label="发送当前题目的问题" aria-busy={pendingMode === "question"}>
+              {pendingMode === "question" ? spinner : <ArrowUp size={21} aria-hidden />}
+            </button>
           </div>
-          <div className="ai-desk-meta" aria-live="polite">
+          <div className="ai-desk-meta">
+            {cooldownNotice}
             <span>{remainingSeconds > 0 ? remainingSeconds + " 秒后可继续提问" : ""}</span>
             <span>{question.length > 0 && question.length + " / " + AI_CHAT_MAX_QUESTION_CHARS}</span>
           </div>
@@ -435,23 +454,23 @@ export function ProblemAiAssist({
   }
 
   return (
-    <section className="surface border-indigo-200 bg-indigo-50/80 p-4">
+    <section className="surface border-steel/20 bg-steel/5 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-[10px] font-black uppercase tracking-[0.16em] text-indigo-600">
+          <p className="text-[10px] font-black uppercase tracking-[0.16em] text-clay">
             AI Learning Coach
           </p>
-          <h3 className="mt-1 flex items-center gap-2 font-black text-indigo-950">
+          <h3 className="mt-1 flex items-center gap-2 font-black text-ink-950">
             <BrainCircuit size={18} />
             AI 学习助手
           </h3>
-          <p className="mt-1 text-xs font-semibold leading-5 text-indigo-800">
+          <p className="mt-1 text-xs font-semibold leading-5 text-steel">
             只辅导当前题目，结合你的最新代码给提示，不直接写答案。
           </p>
         </div>
         {messages.length > 0 ? (
           <button
-            className="inline-flex items-center gap-1 text-xs font-black text-indigo-700 hover:text-indigo-950"
+            className="inline-flex items-center gap-1 text-xs font-black text-steel hover:text-ink-950"
             disabled={pending}
             onClick={clearChat}
             type="button"
@@ -465,19 +484,22 @@ export function ProblemAiAssist({
       <div className="mt-4 grid gap-2 sm:grid-cols-3">
         <QuickButton
           disabled={disabled}
-          icon={<CircleHelp size={15} />}
+          busy={pendingMode === "overview"}
+          icon={<CircleHelp aria-hidden size={15} />}
           label="理解题目"
           onClick={() => ask("overview")}
         />
         <QuickButton
           disabled={disabled}
-          icon={<Lightbulb size={15} />}
+          busy={pendingMode === "next_step"}
+          icon={<Lightbulb aria-hidden size={15} />}
           label="下一步提示"
           onClick={() => ask("next_step")}
         />
         <QuickButton
           disabled={disabled}
-          icon={<ScanSearch size={15} />}
+          busy={pendingMode === "code_review"}
+          icon={<ScanSearch aria-hidden size={15} />}
           label="检查当前代码"
           onClick={() => ask("code_review")}
         />
@@ -489,14 +511,14 @@ export function ProblemAiAssist({
           onScroll={rememberPosition}
           aria-busy={pending}
           aria-live="polite"
-          className="mt-4 max-h-80 space-y-3 overflow-y-auto overscroll-contain border border-indigo-200 bg-white/80 p-3 [overflow-anchor:none]"
+          className="mt-4 max-h-80 space-y-3 overflow-y-auto overscroll-contain border border-steel/20 bg-white/80 p-3 [overflow-anchor:none]"
         >
           {messages.map((message) => (
             <article
               className={`max-w-[92%] border p-3 text-sm font-semibold leading-6 ${
                 message.role === "user"
                   ? "ml-auto border-steel/20 bg-steel/10 text-ink-900"
-                  : "border-indigo-200 bg-white text-ink-800"
+                  : "border-steel/20 bg-white text-ink-800"
               }`}
               key={message.id}
             >
@@ -515,7 +537,7 @@ export function ProblemAiAssist({
                 <p>{pendingPrompt}</p>
               </article>
               {streamingAdvice ? (
-                <article className="max-w-[92%] border border-indigo-200 bg-white p-3 text-sm font-semibold leading-6 text-ink-800">
+                <article className="max-w-[92%] border border-steel/20 bg-white p-3 text-sm font-semibold leading-6 text-ink-800">
                   <p className="mb-1 text-[10px] font-black uppercase tracking-[0.12em] text-ink-500">
                     AI 提示 · 正在回复
                   </p>
@@ -523,20 +545,20 @@ export function ProblemAiAssist({
                     {streamingAdvice}
                     <span
                       aria-hidden="true"
-                      className="ml-1 inline-block h-4 w-0.5 animate-pulse bg-indigo-500 align-middle"
+                      className="ml-1 inline-block h-4 w-0.5 bg-steel align-middle"
                     />
                   </p>
                 </article>
               ) : null}
-              <div className="border border-indigo-200 bg-indigo-50 p-3 text-xs font-bold leading-5 text-indigo-800">
-                <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-indigo-500" />
+              <div className="border border-steel/20 bg-steel/5 p-3 text-xs font-bold leading-5 text-steel">
+                <span className="mr-2 inline-block h-2 w-2 rounded-full bg-steel" />
                 {streamStatus || "AI 正在结合题目和你的代码思考……"}
               </div>
             </>
           ) : null}
         </div>
       ) : (
-        <div className="mt-4 border border-dashed border-indigo-200 bg-white/60 px-3 py-4 text-center text-xs font-semibold leading-5 text-indigo-800">
+        <div className="mt-4 border border-dashed border-steel/20 bg-white/60 px-3 py-4 text-center text-xs font-semibold leading-5 text-steel">
           不知道怎么开始时，先点“理解题目”；写到一半卡住时，可以点“下一步提示”。
         </div>
       )}
@@ -549,7 +571,7 @@ export function ProblemAiAssist({
           maxLength={AI_CHAT_MAX_QUESTION_CHARS}
           onChange={(event) => setQuestion(event.target.value)}
           onKeyDown={(event) => {
-            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
               if (!disabled) void ask("question");
             }
@@ -559,18 +581,20 @@ export function ProblemAiAssist({
         />
         <button
           aria-label="发送当前题目的问题"
+          aria-busy={pendingMode === "question"}
           className="btn btn-primary self-stretch px-4"
           disabled={disabled || !question.trim()}
           onClick={() => ask("question")}
           type="button"
         >
-          <ArrowUp size={17} />
+          {pendingMode === "question" ? spinner : <ArrowUp size={17} aria-hidden />}
         </button>
       </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-indigo-700">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-steel">
+        {cooldownNotice}
         <span>{question.length}/{AI_CHAT_MAX_QUESTION_CHARS} 字</span>
         {remainingSeconds > 0 ? (
-          <span aria-live="polite">请 {remainingSeconds} 秒后再使用 AI</span>
+          <span>请 {remainingSeconds} 秒后再使用 AI</span>
         ) : (
           <span>
             {configuredCooldownSeconds > 0
@@ -594,23 +618,26 @@ export function ProblemAiAssist({
 
 function QuickButton({
   disabled,
+  busy,
   icon,
   label,
   onClick,
 }: {
   disabled: boolean;
+  busy: boolean;
   icon: React.ReactNode;
   label: string;
   onClick: () => void;
 }) {
   return (
     <button
-      className="inline-flex min-h-10 items-center justify-center gap-2 border border-indigo-200 bg-white px-3 py-2 text-xs font-black text-indigo-900 transition hover:-translate-y-0.5 hover:border-indigo-400 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-50"
+      aria-busy={busy}
+      className="btn btn-secondary min-h-11 text-sm"
       disabled={disabled}
       onClick={onClick}
       type="button"
     >
-      {icon}
+      {busy ? <LoaderCircle className="ui-busy" size={15} aria-hidden /> : icon}
       {label}
     </button>
   );

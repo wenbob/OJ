@@ -176,18 +176,17 @@ export async function StaffExamPracticePage({
 
   return (
     <>
-      <section className={staffProgrammingAiEnabled ? "staff-practice-heading" : "mb-6 flex flex-wrap items-end justify-between gap-3"}>
+      <section className="staff-practice-heading flex min-w-0 flex-wrap items-center justify-between gap-2">
         <div>
           <p className="arena-kicker">
             Exam Practice
           </p>
           <PageHeading kind="exam" className="mt-2">{exam.title}</PageHeading>
+          <UiBadge tone="info">练习模式</UiBadge>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <ProblemTypeBadge type={exam.examType} />
             <p className="text-sm font-semibold text-ink-600">
-              {staffProgrammingAiEnabled
-                ? "练习不限时，无需交卷，提交计入日常练习。"
-                : `${role === "admin" ? "管理员" : "老师"}练习模式：不限时，不需要交卷，提交记录计入日常提交。`}
+              练习不限时，无需交卷，提交计入日常练习。
             </p>
           </div>
         </div>
@@ -205,7 +204,7 @@ export async function StaffExamPracticePage({
           }`}
         >
           {showProblemList ? (
-            <aside className={`surface overflow-hidden${staffProgrammingAiEnabled ? " staff-practice-list" : ""}`} aria-label="考试题目">
+            <aside className="surface overflow-hidden staff-practice-list" aria-label="考试题目">
               <div className="border-b border-ink-950/10 p-4">
                 <h2 className="font-black">考试题目</h2>
               </div>
@@ -217,7 +216,7 @@ export async function StaffExamPracticePage({
                   const active = item.problemId === selectedProblem.id;
                   return (
                     <div
-                      className={`problem-entry p-4 ${acceptedSubmissionId ? "" : "problem-hover-incomplete"}`}
+                      className={`problem-entry min-w-0 p-3 tabular-nums ${acceptedSubmissionId ? "" : "problem-hover-incomplete"}`}
                       data-accepted={Boolean(acceptedSubmissionId)}
                       data-active={active}
                       key={item.id}
@@ -229,12 +228,12 @@ export async function StaffExamPracticePage({
                         contentClassName="w-full !flex-col !items-stretch"
                         href={`${basePath}/exams/${exam.id}/practice?problemId=${item.problemId}`}
                       >
-                        <p className="text-xs font-black text-ink-500">
-                          第 {index + 1} 题
+                        <p className="text-[13px] font-bold text-steel">
+                          第 {index + 1} 题 · {item.score} 分
                         </p>
-                        <h3 className="mt-1 break-words font-bold">{item.problem.title}</h3>
+                        <h3 className="mt-1 font-bold [overflow-wrap:anywhere]">{item.problem.title}</h3>
                         <p className="mt-1 text-xs font-bold text-ink-600">
-                          {item.problem.category || "未分类"} / {item.score} 分
+                          {item.problem.category || "未分类"}
                         </p>
                       </ProblemEntryLink>
                       <div className="mt-3">
@@ -270,6 +269,10 @@ export async function StaffExamPracticePage({
               problemId={selectedProblem.id}
             >
             <ProblemWorkspace
+              defaultSplit={selectedProblemType === "programming" ? 46 : 55}
+              previousSubmission={selectedProblemType === "programming" && selectedLatest && (
+                <StaffPracticeSubmission submission={selectedLatest} href={`${basePath}/submissions/${selectedLatest.id}`} />
+              )}
               accountId={user.id} role={user.role} problemId={selectedProblem.id}
               assistant={staffProgrammingAiEnabled
                 ? { title: selectedProblem.title, returnTo: `${basePath}/exams`, returnLabel: "返回模拟考试管理" }
@@ -307,9 +310,6 @@ export async function StaffExamPracticePage({
                   />
                 </div>
               </div>
-              {selectedProblemType === "programming" && selectedLatest && (
-                <StaffPracticeSubmission submission={selectedLatest} href={`${basePath}/submissions/${selectedLatest.id}`} />
-              )}
               <ProblemSection headingLevel={3} title="题目描述" value={selectedProblem.description} />
               {selectedProblemType === "objective" ? (
                 <ObjectiveProblemContent

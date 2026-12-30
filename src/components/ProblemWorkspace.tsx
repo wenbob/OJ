@@ -10,6 +10,7 @@ import "./programmingFeedback.css";
 
 type Panel = "statement" | "answer" | "results" | "assistant";
 type Workspace = {
+  previousSubmission?: ReactNode;
   assistant: HTMLDivElement | null;
   assistantTitle?: string;
   assistantOpened: boolean;
@@ -59,12 +60,14 @@ export function WorkspaceFeedback({ title, children }: { title: string; children
 
 const clamp = (value: number) => Math.max(38, Math.min(62, Math.round(value)));
 
-export function ProblemWorkspace({ accountId, role, problemId, assistant, children }: {
+export function ProblemWorkspace({ accountId, role, problemId, defaultSplit = 55, assistant, previousSubmission, children }: {
+  previousSubmission?: ReactNode;
+  defaultSplit?: 46 | 55;
   assistant?: { title: string; returnTo: string; returnLabel?: string };
   accountId: number; role: string; problemId: number; children: ReactNode;
 }) {
   const storageKey = "oj:workspace:v1:" + accountId + ":" + role;
-  const [split, setSplit] = useState(55);
+  const [split, setSplit] = useState<number>(defaultSplit);
   const [focus, setFocus] = useState(false);
   const [assistantPane, setAssistantPane] = useState<HTMLDivElement | null>(null);
   const [opened, setOpened] = useState(false);
@@ -105,11 +108,11 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
     const frame = requestAnimationFrame(() => {
       try {
         const saved = Number(localStorage.getItem(storageKey));
-        setSplit(saved >= 38 && saved <= 62 ? clamp(saved) : 55);
+        setSplit(saved >= 38 && saved <= 62 ? clamp(saved) : defaultSplit);
       } catch { /* Resizing also works with storage disabled. */ }
     });
     return () => cancelAnimationFrame(frame);
-  }, [storageKey]);
+  }, [storageKey, defaultSplit]);
 
   useEffect(() => {
     const element = root.current;
@@ -117,7 +120,10 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
     const top = document.querySelector(".ws-exam-top");
     const header = document.querySelector("[data-app-shell-header]");
     const roster = element.parentElement?.querySelector<HTMLElement>(":scope > .staff-practice-list");
+    const viewport = window.visualViewport;
     const resize = () => {
+      if (viewport?.scale === 1) element.style.setProperty("--ws-viewport", viewport.height + "px");
+      else element.style.removeProperty("--ws-viewport");
       // Reveal the selected staff exercise without moving the whole page.
       const active = roster?.querySelector<HTMLElement>('[data-active="true"]');
       if (roster && active && roster.clientHeight > 0) {
@@ -135,8 +141,13 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
     if (roster) observer.observe(roster);
     observer.observe(element);
     window.addEventListener("resize", resize);
+    viewport?.addEventListener("resize", resize);
     resize();
-    return () => { observer.disconnect(); window.removeEventListener("resize", resize); };
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+      viewport?.removeEventListener("resize", resize);
+    };
   }, [focus, problemId]);
 
   useEffect(() => {
@@ -166,13 +177,13 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
   const panels: Panel[] = assistant ? ["statement", "answer", "assistant", "results"] : ["statement", "answer", "results"];
   const panelNames = { statement: "题面", answer: "作答", results: "结果", assistant: "AI 学习助手" };
   return (
-    <Context.Provider value={{ actions, feedback, showAnswer, selectQuestion,
+    <Context.Provider value={{ actions, feedback, showAnswer, selectQuestion, previousSubmission,
       assistant: assistantPane, assistantTitle: assistant?.title, assistantOpened: opened }}>
       <div className="ws" ref={root} data-focus={focus} data-panel={activePanel} data-assist={assistant ? "true" : undefined} data-problem={problemId}>
         <div className="ws-toolbar">
           {assistant ? (
             <Link className="ws-back" aria-label={returnLabel} href={assistant.returnTo}>
-              <ArrowLeft aria-hidden="true" size={17} /><span>{returnLabel}</span>
+              <ArrowLeft aria-hidden="true" size={17} /><span>{returnLabel}</span><span className="ws-number">#{problemId}</span>
             </Link>
           ) : <div className="ws-desktop"><strong>做题工作区</strong><span>#{problemId}</span></div>}
           <div className="ws-panels" role="group" aria-label="切换做题面板">
@@ -201,10 +212,10 @@ export function ProblemWorkspace({ accountId, role, problemId, assistant, childr
           {assistant && <div className="ws-assistant surface" ref={setAssistantPane} />}
           <div className="ws-grip" role="separator" aria-orientation="vertical" aria-label="调整题面宽度"
             aria-valuemin={38} aria-valuemax={62} aria-valuenow={split} aria-valuetext={split + "%"}
-            title="拖动或按方向键调整，双击恢复默认" tabIndex={0}
-            onDoubleClick={() => resizeTo(55)}
+            title="拖动或按方向键调整，双击或按回车恢复默认" tabIndex={0}
+            onDoubleClick={() => resizeTo(defaultSplit)}
             onKeyDown={event => {
-              const target = ({ ArrowLeft: split - 1, ArrowRight: split + 1, Home: 38, End: 62, Enter: 55 } as Record<string, number>)[event.key];
+              const target = ({ ArrowLeft: split - 1, ArrowRight: split + 1, Home: 38, End: 62, Enter: defaultSplit } as Record<string, number>)[event.key];
               if (typeof target === "number") { event.preventDefault(); resizeTo(target); }
             }}
             onPointerDown={event => {

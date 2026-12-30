@@ -154,6 +154,7 @@ test("a late trial cannot replace a newer verdict, even after a code edit or bus
   await button(page, "提交代码").click();
   const report = page.locator(".ws-report");
   await expect(report).toContainText("未通过");
+  await expect(report).toHaveAttribute("data-tone", "bad");
   finish();
   await expect(button(page, "在线自测")).toBeEnabled();
   await expect(report).toContainText("未通过");
@@ -161,6 +162,8 @@ test("a late trial cannot replace a newer verdict, even after a code edit or bus
   await button(page, "提交代码").click();
   await expect(page.getByRole("button", { name: /秒后可提交/ })).toBeDisabled();
   await expect(report).toContainText("评测队列繁忙");
+  await expect(report).toHaveAttribute("data-tone", "warning");
+  await expect(report).not.toContainText("未通过");
   await expect(button(page, "提交代码")).toBeEnabled();
   expect(submits).toBe(2);
   await button(page, "提交代码").click();
@@ -170,6 +173,7 @@ test("a late trial cannot replace a newer verdict, even after a code edit or bus
   await button(page, "提交代码").click();
   await expect(button(page, "提交代码")).toBeEnabled();
   await expect(report).toContainText("通过了");
+  await expect(report).toHaveAttribute("data-tone", "good");
   await expect(celebration).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
   submits = 2;
@@ -177,6 +181,17 @@ test("a late trial cannot replace a newer verdict, even after a code edit or bus
   await expect(button(page, "提交代码")).toBeEnabled();
   await expect(celebration).toHaveCount(0);
   await expect(report.locator(".ws-signal")).toHaveCSS("animation-name", "none");
+  let attempts = 0;
+  await page.route("**/api/problems/101/submit", route => {
+    attempts++;
+    return route.fulfill({ status: 200, contentType: "application/json", body: "{" });
+  });
+  await button(page, "提交代码").click();
+  await expect(report).toHaveAttribute("data-tone", "warning");
+  await expect(report).toContainText("提交结果待确认");
+  await expect(report.getByRole("link", { name: "查看本题提交记录" })).toHaveAttribute("href", "/student/submissions?problemId=101");
+  await expect(button(page, "提交代码")).toBeEnabled();
+  expect(attempts).toBe(1);
 });
 
 test("AI respects the reading position while hidden and during a response", async ({ page }) => {
@@ -198,6 +213,10 @@ test("AI respects the reading position while hidden and during a response", asyn
   await expect.poll(top).toBeGreaterThan(100);
   await button(page, "下一步提示").click();
   await expect(log).toHaveAttribute("aria-busy", "true");
+  await expect(button(page, "下一步提示")).toHaveAttribute("aria-busy", "true");
+  await expect(button(page, "理解题目")).toHaveAttribute("aria-busy", "false");
+  await expect(button(page, "检查当前代码")).toHaveAttribute("aria-busy", "false");
+  await expect(page.locator(".ai-desk-meta[aria-live]")).toHaveCount(0);
   await log.evaluate(el => { el.scrollTop = 28; });
   await expect.poll(top).toBe(28);
   await button(page, "题面").click();
@@ -241,7 +260,7 @@ test("formal programming exams keep the same result panel without a celebration 
     const editor = page.locator(".monaco-editor").first();
     await expect(editor).toBeVisible();
     const before = await editor.boundingBox();
-    await button(page, "提交代码").click();
+    await button(page, "提交本题代码").click();
     await expect(page.getByText("通过了", { exact: true })).toBeInViewport();
     await expect(page.getByLabel("通过此题提示")).toHaveCount(0);
     await expect.poll(() => editor.boundingBox()).toEqual(before);

@@ -10,6 +10,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { ProblemRichText } from "@/components/ProblemRichText";
@@ -69,6 +70,7 @@ export function ObjectiveAiExplanationProvider({
     Record<number, ExplanationState>
   >({});
   const [error, setError] = useState("");
+  const requestInFlight = useRef(false);
   const [conversationId] = useState(() => createAiChatClientId());
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -79,8 +81,20 @@ export function ObjectiveAiExplanationProvider({
 
   useEffect(() => {
     if (cooldownUntil <= Date.now()) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= cooldownUntil) {
+        window.clearInterval(timer);
+        document.removeEventListener("visibilitychange", tick);
+      }
+    };
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [cooldownUntil]);
 
   const startCooldown = useCallback((seconds: unknown) => {
@@ -93,6 +107,7 @@ export function ObjectiveAiExplanationProvider({
 
   const requestExplanation = useCallback(
     async (itemIndex: number, force = false) => {
+      if (requestInFlight.current) return;
       setActiveItemIndex(itemIndex);
       setError("");
       if (lockedMessage) {
@@ -102,6 +117,7 @@ export function ObjectiveAiExplanationProvider({
       if (force && cooldownRemainingSeconds > 0) return;
       if (!force && explanations[itemIndex]) return;
 
+      requestInFlight.current = true;
       setPendingItemIndex(itemIndex);
       try {
         const response = await fetch(
@@ -156,6 +172,7 @@ export function ObjectiveAiExplanationProvider({
             : "AI 解析获取失败，请稍后重试",
         );
       } finally {
+        requestInFlight.current = false;
         setPendingItemIndex(null);
       }
     },
@@ -221,17 +238,18 @@ export function ObjectiveAiExplanationButton({
   return (
     <button
       aria-pressed={active}
-      className={`inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs font-black transition-colors ${
+      aria-busy={pending && !hasExplanation}
+      className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] font-semibold pointer-coarse:min-h-11 motion-safe:transition-colors ${
         active
           ? "border-steel bg-steel text-white"
           : "border-steel/30 bg-steel/5 text-steel hover:bg-steel/10"
-      } disabled:cursor-wait disabled:opacity-60`}
+      } disabled:cursor-default disabled:opacity-70 aria-busy:cursor-wait`}
       disabled={pendingItemIndex !== null || Boolean(lockedMessage)}
       onClick={() => { workspace?.showAnswer(); void requestExplanation(itemIndex); }}
       title={lockedMessage || undefined}
       type="button"
     >
-      <Sparkles className={pending ? "animate-pulse" : ""} size={13} />
+      {pending && !hasExplanation ? <RefreshCw aria-hidden className="ui-busy" size={15} /> : <Sparkles aria-hidden size={15} />}
       {lockedMessage
         ? "提交后解锁"
         : pending
@@ -291,10 +309,11 @@ export function ObjectiveAiExplanationPanel() {
             disabled={
               pendingItemIndex !== null || cooldownRemainingSeconds > 0
             }
+            aria-busy={pending}
             onClick={regenerate}
             type="button"
           >
-            <RefreshCw className={pending ? "animate-spin" : ""} size={14} />
+            <RefreshCw aria-hidden className={pending ? "ui-busy" : ""} size={14} />
             {cooldownRemainingSeconds > 0
               ? `${cooldownRemainingSeconds} 秒后可刷新`
               : "重新生成"}
@@ -304,8 +323,9 @@ export function ObjectiveAiExplanationPanel() {
 
       <div
         aria-busy={pending}
-        aria-live="polite"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5"
+        aria-live={error ? "off" : "polite"}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
+        tabIndex={activeItemIndex !== null ? 0 : -1}
       >
         {activeItemIndex === null ? (
           <div className="flex h-full min-h-56 flex-col items-center justify-center border border-dashed border-steel/30 bg-steel/5 p-6 text-center">
@@ -321,7 +341,7 @@ export function ObjectiveAiExplanationPanel() {
           </div>
         ) : pending && !state ? (
           <div className="flex h-full min-h-56 flex-col items-center justify-center text-center">
-            <RefreshCw className="animate-spin text-steel" size={28} />
+            <RefreshCw aria-hidden className="text-steel" size={28} />
             <p className="mt-4 font-black">正在生成第 {activeItemIndex} 题解析</p>
             <p className="mt-2 text-sm font-semibold text-ink-600">
               正在核对标准答案和全部选项，请稍候。

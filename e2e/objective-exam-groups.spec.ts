@@ -79,9 +79,9 @@ async function answerBoth(page: Page, exam: Exam) {
 }
 
 async function confirmSubmission(page: Page) {
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await page.getByRole("button", { name: "检查并交卷", exact: true }).click();
   await page.getByRole("group", { name: "确认提交答案并交卷" })
-    .getByRole("button", { name: "提交答案", exact: true }).click();
+    .getByRole("button", { name: "确认交整卷", exact: true }).click();
 }
 
 async function checkResult({ examId, userId, problemIds }: Exam) {
@@ -105,7 +105,7 @@ test("touch panels keep the countdown, hand-in and draft while changing exam gro
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const tabs = page.locator("[data-exam-problem-tabs]");
     const timer = page.getByText(/剩余时间/);
-    const submit = button("提交答案");
+    const submit = button("检查并交卷");
     for (const name of ["作答", "题面", "结果", "作答"]) {
       await button(name).tap();
       await expect(timer).toBeInViewport();
@@ -161,11 +161,13 @@ test("an unsaved group can be retried, and missing groups can be completed befor
   await option(page, "A").check();
   await page.getByRole("button", { name: "重新保存" }).click();
   await expect(page.getByText("已保存至本场考试", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: "提交答案", exact: true }).click();
+  await page.getByRole("button", { name: "检查并交卷", exact: true }).click();
   const confirmation = page.getByRole("group", { name: "确认提交答案并交卷" });
-  await expect(page.getByRole("button", { name: "提交答案", exact: true, disabled: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "检查并交卷", exact: true, disabled: true })).toHaveCount(1);
   await expect(confirmation).toContainText("第 2 组缺 1 题");
+  await expect(confirmation.getByRole("button", { name: "继续作答" })).toBeFocused();
   await confirmation.getByRole("button", { name: "继续作答" }).click();
+  await expect(page.getByRole("button", { name: "检查并交卷" })).toBeFocused();
   await expect(confirmation).toBeHidden();
   const tabs = page.locator("[data-exam-problem-tabs]");
   await tabs.getByRole("link", { name: /第二组判断/ }).click();
@@ -182,7 +184,7 @@ test("an unsaved group can be retried, and missing groups can be completed befor
 
 test("invalid bulk answer in another group blocks manual hand-in until corrected", async ({ page }) => {
   const exam = await startExam(page, "invalid-cross-group");
-  const submit = page.getByRole("button", { name: "提交答案", exact: true });
+  const submit = page.getByRole("button", { name: "检查并交卷", exact: true });
   const tabs = page.locator("[data-exam-problem-tabs]");
   const batch = page.getByRole("button", { name: "批量输入", exact: true });
   const field = page.getByLabel("批量答案");

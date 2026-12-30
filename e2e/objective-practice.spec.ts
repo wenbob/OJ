@@ -189,6 +189,7 @@ test("teacher previews cross-paper questions, then students correct privately or
   await page.getByRole("link", { name: /客观题复习与小测/ }).first().click();
   await page.getByRole("link", { name: new RegExp(title) }).click();
   await expect(page).toHaveURL(`/student/objective-practice/${id}`);
+  await expect(page.getByRole("group", { name: "提交作答" })).toContainText("复习单可订正");
   const option = (index: number, label: string) => page.getByRole("radio", { name: `第 ${index} 题选项 ${label}` });
   const submit = page.getByRole("button", { name: "提交答案" });
   const batch = page.getByRole("button", { name: "批量输入", exact: true });
@@ -241,6 +242,11 @@ test("teacher previews cross-paper questions, then students correct privately or
   await option(1, "B").check();
   await next.click();
   await option(2, "A").check();
+  await expect(page.getByRole("group", { name: "提交作答" })).toContainText("小测仅一次");
+  await submit.click();
+  await expect(page.getByRole("button", { name: "继续检查" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(submit).toBeFocused();
   await submit.click();
   await page.getByRole("button", { name: "确认交卷" }).click();
   await expect(page.getByText("第 1 次 · 答对 0/2 · 0/5 分")).toBeVisible();

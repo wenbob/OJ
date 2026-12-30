@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle2, RotateCcw } from "lucide-react";
+import { ArrowRight, CheckCircle2, LoaderCircle, RotateCcw } from "lucide-react";
 import { UiBadge } from "@/components/UiBadge";
 import { ProblemRichText } from "@/components/ProblemRichText";
 import { ObjectiveAnswerCard, type ObjectiveAnswerCardHandle } from "@/components/ObjectiveAnswerCard";
@@ -37,6 +37,19 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
   const [localError, setLocalError] = useState(false);
   const [request, setRequest] = useState<{ id: string; payload: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const submitting = useRef(false);
+  const inspect = useRef<HTMLButtonElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const rule = task.mode === "quiz" ? "小测仅一次" : "复习单可订正";
+
+  useEffect(() => {
+    if (confirm) inspect.current?.focus();
+  }, [confirm]);
+
+  function cancelConfirm() {
+    setConfirm(false);
+    submitButton.current?.focus();
+  }
 
   useEffect(() => {
     if (!canEdit || loaded) return;
@@ -69,7 +82,7 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
   }
 
   async function submit() {
-    if (pending || !canEdit || review || !loaded) return;
+    if (submitting.current || pending || !canEdit || review || !loaded) return;
     const { answers, errors, missing } = analyzeObjectiveAnswers(value, task.items);
     if (errors.length || missing.length) {
       setError(errors.length ? "请修正批量输入中的错误行" : `第 ${missing[0]} 题还没有作答`);
@@ -80,6 +93,7 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
       setConfirm(true);
       return;
     }
+    submitting.current = true;
     setPending(true);
     setError("");
     try {
@@ -92,7 +106,7 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
       });
       const result = await response.json();
       if (!response.ok) {
-        setError(result.error ?? "提交失败，请重试");
+        setError(typeof result?.error === "string" && result.error ? result.error : "提交失败，请重试");
         return;
       }
       if (!Array.isArray(result.correct) || result.correct.length !== answers.length) throw new Error();
@@ -105,25 +119,41 @@ export function PracticeSheet({ task, studentId }: { task: PracticeDetail; stude
       document.getElementById("practice-progress")?.scrollIntoView({ block: "start" });
     } catch {
       setError("没有收到提交结果，请保留当前答案并再次提交。");
-    } finally { setPending(false); }
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
   }
 
   if (canEdit && !review) {
     return (
       <>
         <section className="surface grid min-w-0 scroll-mt-20 gap-3 p-4 sm:p-5" id="practice-progress">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">答题卡</h2>
+            <UiBadge tone={task.mode === "quiz" ? "warning" : "info"}>{rule}</UiBadge>
+          </div>
           {loaded ? (
             <ObjectiveAnswerCard ref={card} storageKey={key} value={value} onChange={edit} disabled={pending} items={task.items}
               initialQuestion={Math.max(0, latest?.correct.indexOf(false) ?? 0) + 1} />
           ) : <p role="status" className="text-sm text-ink-600">正在读取本机草稿…</p>}
           {localError && <p role="status" className="text-sm text-amber-700">当前浏览器无法保存草稿，请在离开前提交。</p>}
         </section>
-        <div className="surface sticky bottom-2 z-10 flex min-w-0 flex-wrap items-center justify-end gap-2 p-3 text-sm">
+        <div role="group" aria-label={confirm ? "确认小测交卷" : "提交作答"}
+          className="surface sticky bottom-[max(8px,env(safe-area-inset-bottom))] z-10 flex min-w-0 flex-wrap items-center justify-end gap-2 p-3 text-sm"
+          onKeyDown={event => {
+            if (event.key === "Escape" && confirm && !pending) {
+              event.preventDefault();
+              cancelConfirm();
+            }
+          }}>
+          {!confirm && <span className="mr-auto font-semibold text-steel">{rule}</span>}
           {error && <p role="alert" className="mr-auto text-rose-700">{error}</p>}
           {confirm && <span className="mr-auto text-clay">小测交卷后无法修改。</span>}
-          {confirm && <button type="button" disabled={pending} className="btn btn-secondary" onClick={() => setConfirm(false)}>继续检查</button>}
-          <button className="btn btn-primary" type="button" disabled={pending || !loaded} onClick={submit}>
-            {pending ? "正在批改…" : confirm ? "确认交卷" : "提交答案"} <ArrowRight size={16} />
+          {confirm && <button ref={inspect} type="button" disabled={pending} className="btn btn-secondary" onClick={cancelConfirm}>继续检查</button>}
+          <button ref={submitButton} className="btn btn-primary min-w-[7.5rem]" type="button" aria-busy={pending} disabled={pending || !loaded} onClick={submit}>
+            {pending ? "正在批改…" : confirm ? "确认交卷" : "提交答案"}
+            {pending ? <LoaderCircle className="ui-busy" aria-hidden size={16} /> : <ArrowRight aria-hidden size={16} />}
           </button>
         </div>
       </>

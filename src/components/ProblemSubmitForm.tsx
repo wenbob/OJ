@@ -199,6 +199,15 @@ function ProblemSubmitFormContent({
       : null;
   const [result, setResult] = useState<ObjectiveSubmissionResult | null>(null);
   const [error, setError] = useState("");
+  const [failure, setFailure] = useState<"busy" | "unknown">();
+  const submitLock = useRef(false);
+  const continueExam = useRef<HTMLButtonElement>(null);
+  const inspectExam = useRef<HTMLButtonElement>(null);
+  const returnToInspect = useRef(false);
+  const checkMissing = useRef<HTMLButtonElement>(null);
+  const recordsHref = draftContext.role === "student" && examId === undefined
+    ? `/student/submissions?problemId=${problemId}`
+    : undefined;
   const [posting, setPending] = useState(false);
   const pending = posting || Boolean(session?.submitting);
   const [submitted, setSubmitted] = useState({ attempt: 0, code: "" });
@@ -222,6 +231,25 @@ function ProblemSubmitFormContent({
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (showObjectiveExamConfirm) {
+      continueExam.current?.focus();
+    } else if (returnToInspect.current) {
+      returnToInspect.current = false;
+      inspectExam.current?.focus();
+    }
+  }, [showObjectiveExamConfirm]);
+
+  function continueAnswering() {
+    returnToInspect.current = true;
+    setShowObjectiveExamConfirm(false);
+    workspace?.showAnswer();
+  }
+
+  useEffect(() => {
+    if (showMissingConfirm) checkMissing.current?.focus();
+  }, [showMissingConfirm]);
 
   useEffect(() => {
     let cancelled = false;
@@ -425,16 +453,18 @@ function ProblemSubmitFormContent({
   }
 
   async function submitAnswer() {
-    if (invalid || pending || submitCooldown.seconds) return;
+    if (invalid || pending || submitLock.current || submitCooldown.seconds) return;
     setShowMissingConfirm(false);
     if (disabled || timeExpired) {
       setError(disabledMessage ?? "考试已结束，不能继续提交");
       return;
     }
 
+    submitLock.current = true;
     if (!objective) setSubmitted(current => ({ attempt: current.attempt + 1, code }));
     setPending(true);
     setError("");
+    setFailure(undefined);
     setResult(null);
     setShowObjectiveExamConfirm(false);
     setShowAcceptedPopup(false);
@@ -453,14 +483,20 @@ function ProblemSubmitFormContent({
     if (!mountedRef.current) return;
 
     if (!response.ok) {
-      if (!objective && (response.status === 429 || response.status === 503)) {
+      if (response.status === 429 || response.status === 503) {
+        setFailure("busy");
         submitCooldown.start(data?.retryAfterSeconds ?? response.headers.get("Retry-After"));
+      } else if (response.status >= 500) {
+        throw new Error("Submission result unavailable");
       }
-      setError(data?.error || "提交失败，请稍后再试。");
+      setError(typeof data?.error === "string" && data.error.trim() ? data.error : "提交失败，请稍后再试。");
       return;
     }
 
-    if (!data?.submission?.status) throw new Error("Missing submission result");
+    if (!Number.isSafeInteger(data?.submission?.id) || data.submission.id <= 0 ||
+        typeof data.submission.status !== "string" || !data.submission.status.trim()) {
+      throw new Error("Missing submission result");
+    }
     setResult(data.submission);
     setCountedForLearningAssignment(Boolean(data.countedForLearningAssignment));
     setLearningAssignmentDetached(Boolean(data.learningAssignmentDetached));
@@ -501,8 +537,12 @@ function ProblemSubmitFormContent({
       router.refresh();
     }
     } catch {
-      if (mountedRef.current) setError("网络异常，未能确认提交结果。请先查看提交记录，避免重复提交。");
+      if (mountedRef.current) {
+        setFailure("unknown");
+        setError("网络异常，未能确认提交结果。请先查看提交记录，避免重复提交。");
+      }
     } finally {
+      submitLock.current = false;
       if (mountedRef.current) setPending(false);
     }
   }
@@ -571,14 +611,18 @@ function ProblemSubmitFormContent({
   const submitButton = (
     <button
       className="btn btn-primary"
+      ref={inspectExam}
+      aria-expanded={shouldFinishExamAfterObjectiveSubmit ? showObjectiveExamConfirm : undefined}
       data-hand-in={shouldFinishExamAfterObjectiveSubmit || undefined}
       aria-busy={pending}
       disabled={invalid || showMissingConfirm || pending || submitCooldown.seconds > 0 || disabled || timeExpired || waitingForDraft || showObjectiveExamConfirm || Boolean(session?.oversized.length)}
       onClick={submit}
       type="button"
     >
-      {pending ? <LoaderCircle className="ws-busy" aria-hidden size={16} /> : <SendHorizontal aria-hidden size={16} />}
-      {pending ? "提交中" : submitCooldown.seconds ? `${submitCooldown.seconds} 秒后可提交` : objective ? "提交答案" : "提交代码"}
+      {pending ? <LoaderCircle className="ui-busy" aria-hidden size={16} /> : <SendHorizontal aria-hidden size={16} />}
+      {pending ? "提交中" : submitCooldown.seconds ? `${submitCooldown.seconds} 秒后可提交` :
+        shouldFinishExamAfterObjectiveSubmit ? "检查并交卷" : objective ? "提交本题答案" :
+          examId !== undefined ? "提交本题代码" : "提交代码"}
     </button>
   );
 
@@ -610,7 +654,7 @@ function ProblemSubmitFormContent({
   );
   const submissionContent = result && (
     <div
-      aria-live="polite"
+      aria-live={objective ? "polite" : undefined}
       className="ws-submission scroll-mt-4"
       data-testid="submission-result"
     >
@@ -715,7 +759,7 @@ function ProblemSubmitFormContent({
           editor={editor}
           firstSample={firstSample}
           submission={{
-            ...submitted, error, status: result?.status, content: submissionContent,
+            ...submitted, error, failure, recordsHref, status: result?.status, content: submissionContent,
             label: countedForLearningAssignment ? "已计入专项练习" :
               learningAssignmentDetached ? "已移出专项练习" : result ? `#${result.id}` : "",
           }}
@@ -733,10 +777,17 @@ function ProblemSubmitFormContent({
       <WorkspaceActions>
       {groupError && <p className="text-sm font-bold text-rose-800" role="alert">{groupError}</p>}
       {showMissingConfirm && (
-        <div className="rounded-md bg-amber-50 p-3 text-sm" role="group" aria-label="漏答确认">
+        <div className="rounded-md bg-amber-50 p-3 text-sm" role="group" aria-label="漏答确认"
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setShowMissingConfirm(false);
+              card.current?.locateIncomplete();
+            }
+          }}>
           <p>还有 {answers?.missing.length} 题未答，空行将按未答提交。</p>
           <div className="mt-2 flex gap-2">
-            <button type="button" className="btn btn-secondary" onClick={() => {
+            <button type="button" ref={checkMissing} className="btn btn-secondary" onClick={() => {
               setShowMissingConfirm(false);
               card.current?.locateIncomplete();
             }}>检查漏答</button>
@@ -747,28 +798,26 @@ function ProblemSubmitFormContent({
       {showObjectiveExamConfirm ? (
         <div
           aria-label="确认提交答案并交卷"
-          className="mt-4 border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+          aria-describedby="exam-summary"
+          onKeyDown={event => { if (event.key === "Escape") continueAnswering(); }}
+          className="w-full rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
           role="group"
         >
-          <h3 className="font-black">确认交卷？</h3>
+          <h3 className="font-black">检查整卷{examEndsAt && !timeExpired ? " · 计时仍在继续" : ""}</h3>
           <ExamAnswerSummary groups={examGroups ?? []} />
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button ref={continueExam} className="btn btn-secondary w-full"
+              disabled={pending} onClick={continueAnswering} type="button">
+              继续作答
+            </button>
             <button
-              className="btn btn-primary w-full"
+              className="btn btn-danger w-full"
               disabled={invalid || pending || disabled || timeExpired || !session || Boolean(session.oversized.length)}
               onClick={() => { setShowObjectiveExamConfirm(false); void session?.handIn(); }}
               type="button"
             >
-              <SendHorizontal size={16} />
-              提交答案
-            </button>
-            <button
-              className="btn btn-secondary w-full"
-              disabled={pending}
-              onClick={() => { setShowObjectiveExamConfirm(false); workspace?.showAnswer(); }}
-              type="button"
-            >
-              继续作答
+              <SendHorizontal size={16} aria-hidden />
+              确认交整卷
             </button>
           </div>
         </div>
@@ -778,10 +827,11 @@ function ProblemSubmitFormContent({
       )}
       {objective && error ? (
         <p
-          className="mt-3 border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700"
+          className={`mt-3 rounded-lg border px-3 py-2 text-sm font-semibold ${failure ? "border-amber-200 bg-amber-50 text-amber-900" : "border-rose-200 bg-rose-50 text-rose-700"}`}
           role="alert"
         >
           {error}
+          {failure === "unknown" && recordsHref && <NavigationLink className="underline" href={recordsHref} pendingLabel="正在打开提交记录">查看本题提交记录</NavigationLink>}
         </p>
       ) : null}
       {objective && !error && (disabled || timeExpired) ? (

@@ -36,12 +36,20 @@ export function useAiCooldown(accountId: number | undefined, audience: "student"
 
   useEffect(() => {
     if (until <= Date.now()) return;
-    const timer = window.setInterval(() => {
+    let timer: number;
+    const tick = () => {
+      window.clearTimeout(timer);
       const current = Date.now();
       setNow(current);
-      if (current >= until) window.clearInterval(timer);
-    }, 250);
-    return () => window.clearInterval(timer);
+      if (current < until) timer = window.setTimeout(tick, (until - current) % 1000 || 1000);
+      else document.removeEventListener("visibilitychange", tick);
+    };
+    timer = window.setTimeout(tick, Math.min(1000, until - Date.now()));
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [until]);
 
   function startCooldown(seconds: number, shared = true) {
@@ -58,7 +66,7 @@ export function useAiCooldown(accountId: number | undefined, audience: "student"
       } catch { /* Keep this countdown in memory if storage is unavailable. */ }
     }
   }
-  return { remainingSeconds: Math.max(0, Math.ceil((until - now) / 1_000)), startCooldown };
+  return { remainingSeconds: Math.max(0, Math.ceil((until - now) / 1_000)), hasCooldown: until > 0, startCooldown };
 }
 
 export function cooldownRemaining(data: {

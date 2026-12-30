@@ -38,21 +38,21 @@ test("local Monaco, split controls, focus, AI and mobile results keep one draft"
   expect(resources.some(r => r.pathname.endsWith("/vs/loader.js"))).toBe(true);
   expect(resources.every(r => r.origin === new URL(page.url()).origin)).toBe(true);
   const separator = page.getByRole("separator", { name: "调整题面宽度" });
-  await expect(separator).toHaveAttribute("aria-valuenow", "55");
+  await expect(separator).toHaveAttribute("aria-valuenow", "46");
   await screenshot(page, "workspace");
   const rect = (await separator.boundingBox())!;
   await page.mouse.move(rect.x + 8, rect.y + 50);
   await page.mouse.down();
   await page.mouse.move(rect.x - 55, rect.y + 50);
   await page.mouse.up();
-  await expect.poll(async () => Number(await separator.getAttribute("aria-valuenow"))).toBeLessThan(55);
+  await expect.poll(async () => Number(await separator.getAttribute("aria-valuenow"))).toBeLessThan(46);
   await separator.press("Home");
   await separator.press("ArrowRight");
   await expect(separator).toHaveAttribute("aria-valuenow", "39");
   await page.reload();
   await expect(separator).toHaveAttribute("aria-valuenow", "39");
   await separator.dblclick();
-  await expect(separator).toHaveAttribute("aria-valuenow", "55");
+  await expect(separator).toHaveAttribute("aria-valuenow", "46");
   await button(page, "专注模式").click();
   await expect(page.locator("[data-app-shell-header]")).toBeHidden();
   const ai = page.getByRole("heading", { name: "AI 学习助手" });
@@ -77,10 +77,14 @@ test("local Monaco, split controls, focus, AI and mobile results keep one draft"
   }
   await screenshot(page, "workspace-mobile");
   await page.route("**/api/problems/101/run", route => route.fulfill({ json: {
-    cooldownSeconds: 0, run: { status: "sample_passed", runtimeMs: 2, cases: [] },
+    cooldownSeconds: 0, run: { status: "sample_passed", runtimeMs: 2, cases: [
+      { status: "matched", input: "1 2", expectedOutput: "3", actualOutput: "3", runtimeMs: 2, caseIndex: 1 },
+    ] },
   } }));
   await button(page, "在线自测").click();
   await expect(page.getByTestId("problem-run-result")).toHaveCount(1);
+  await expect(page.locator(".ws-report")).toHaveAttribute("data-tone", "sample");
+  await expect(page.getByText(/提交代码后才能判定是否通过/)).toBeInViewport();
   await expect(editor).toBeVisible();
   await button(page, "结果").click();
   const trial = page.getByTestId("problem-run-result");
@@ -141,7 +145,7 @@ test("mobile card keeps its answer through panel switches and focus mode", async
   await button(page, "专注模式").click();
   await expect(first).toBeChecked();
   await expect(button(page, "稍后检查")).toHaveAttribute("aria-pressed", "true");
-  await expect(button(page, "提交答案")).toBeInViewport();
+  await expect(button(page, "提交本题答案")).toBeInViewport();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await screenshot(page, "workspace-card-mobile");
 });

@@ -183,7 +183,7 @@ export function ExamSaveStatus({ group, groups }: { group: ExamGroup; groups: Ex
       ) : session?.state === "error" ? (
         <span className="text-amber-800" role="alert">
           暂存失败，请检查网络后重试。
-          <button type="button" className="underline" onClick={() => session.flush()}>重新保存</button>
+          <button type="button" className="min-h-11 rounded-lg px-2 font-bold underline underline-offset-4" onClick={() => session.flush()}>重新保存</button>
         </span>
       ) : session?.state === "saving" ? "正在保存到本场考试…"
         : group.saved !== null || session?.edits.has(group.problemId) ? "已保存至本场考试" : "填写后自动暂存"}
@@ -195,10 +195,10 @@ export function ExamAnswerSummary({ groups }: { groups: ExamGroup[] }) {
   const session = useExamAnswers();
   const details = groups.map((group, index) => ({ ...progress(group, session), index: index + 1 }));
   const incomplete = details.filter(row => row.missing);
-  const filled = details.filter(row => row.answered).length;
+  const filled = details.length - incomplete.length;
   return (
-    <div className="mt-2 grid gap-1 font-semibold leading-6">
-      <p>本场共 {groups.length} 组，已填写 {filled} 组。确认后会一起提交所有题组，交卷后不能继续修改。</p>
+    <div id="exam-summary" className="mt-2 grid gap-1 font-semibold leading-6">
+      <p>本场共 {groups.length} 组，已完整填写 {filled} 组。确认后会一起提交所有题组，交卷后不能继续修改。</p>
       {incomplete.length > 0 && (
         <p className="max-h-32 overflow-y-auto font-bold text-rose-800">
           还有 {incomplete.reduce((sum, row) => sum + row.missing, 0)} 道小题未填。

@@ -134,6 +134,10 @@ export async function StaffPracticeProblemPage({
           problemId={problem.id}
         >
           <ProblemWorkspace
+            defaultSplit={problemType === "programming" ? 46 : 55}
+            previousSubmission={problemType === "programming" && latestSubmission && (
+              <StaffPracticeSubmission submission={latestSubmission} href={`${basePath}/submissions/${latestSubmission.id}`} />
+            )}
             accountId={user.id} role={user.role} problemId={problem.id}
             assistant={staffProgrammingAiEnabled
               ? { title: problem.title, returnTo: returnHref, returnLabel: "返回题库" }
@@ -171,9 +175,6 @@ export async function StaffPracticeProblemPage({
                 />
               </div>
             </div>
-            {problemType === "programming" && latestSubmission && (
-              <StaffPracticeSubmission submission={latestSubmission} href={`${basePath}/submissions/${latestSubmission.id}`} />
-            )}
             <ProblemSection title="题目描述" value={problem.description} />
             {problemType === "objective" ? (
               <ObjectiveProblemContent

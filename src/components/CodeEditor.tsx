@@ -100,13 +100,13 @@ export default function CodeEditor({
   }
 
   return (
-    <div className="overflow-hidden border border-ink-950/15 bg-[#1e1e1e]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#252526] px-3 py-2 text-xs font-bold text-stone-200">
+    <div className="overflow-hidden rounded-[9px] border border-ink-950/15 bg-[#1e1e1e]">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/10 bg-[#172833] px-2 py-1 text-[13px] font-semibold tabular-nums text-stone-100">
         <span>代码字号：{fontSize}px</span>
-        <div className="flex items-center gap-1">
+        <div role="group" aria-label="代码字号" className="flex items-center gap-1">
           <button
             aria-label="减小代码字号"
-            className="border border-white/15 bg-white/5 px-2 py-1 text-sm font-black text-stone-100 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-9 min-w-9 rounded-md border border-white/50 bg-white/5 px-2 text-sm font-semibold text-white hover:enabled:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white disabled:opacity-55 pointer-coarse:min-h-11 pointer-coarse:min-w-11 motion-safe:transition-colors motion-safe:duration-150"
             disabled={fontSize <= minFontSize}
             onClick={() => updateFontSize(fontSize - 1)}
             type="button"
@@ -114,7 +114,7 @@ export default function CodeEditor({
             A-
           </button>
           <button
-            className="border border-white/15 bg-white/5 px-2 py-1 text-xs font-black text-stone-100 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-9 min-w-9 rounded-md border border-white/50 bg-white/5 px-2 text-[13px] font-semibold text-white hover:enabled:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white disabled:opacity-55 pointer-coarse:min-h-11 pointer-coarse:min-w-11 motion-safe:transition-colors motion-safe:duration-150"
             disabled={fontSize === defaultFontSize}
             onClick={() => updateFontSize(defaultFontSize)}
             type="button"
@@ -123,7 +123,7 @@ export default function CodeEditor({
           </button>
           <button
             aria-label="增大代码字号"
-            className="border border-white/15 bg-white/5 px-2 py-1 text-sm font-black text-stone-100 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-9 min-w-9 rounded-md border border-white/50 bg-white/5 px-2 text-sm font-semibold text-white hover:enabled:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white disabled:opacity-55 pointer-coarse:min-h-11 pointer-coarse:min-w-11 motion-safe:transition-colors motion-safe:duration-150"
             disabled={fontSize >= maxFontSize}
             onClick={() => updateFontSize(fontSize + 1)}
             type="button"
